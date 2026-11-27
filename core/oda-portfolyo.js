@@ -154,18 +154,14 @@ function kutuAtlasi() {
 }
 const ATLAS_HC = (i) => [((i % 4) + 0.02) / 4, 1 - (Math.floor(i / 4) + 0.98) / 4, ((i % 4) + 0.98) / 4, 1 - (Math.floor(i / 4) + 0.02) / 4];
 const RAF_Z = [700, 1080, 1460, 1840, 2325];
-// Kitaplık (yerel: önü −y, sırtı +y, x genişlik): baza, iki çekmece, dört göz, arkalık; gözlerde kitaplar, kutular ve
-// tasarım çalışmalarına boş yerler (yer listesi döner)
+// Kitaplık (yerel: önü −y, sırtı +y, x genişlik): baza, iki açık/içi boş çekmece (ayrı düğüm), dört göz, arkalık;
+// gözlerde kitaplar, kutular ve tasarım çalışmalarına boş yerler (yer listesi döner)
 function kitaplikGovde(r, { yerler, kutular, kitaplar }) {
-  const { en: W, derin: D, boy: H } = PORT.kitaplik, t = 25, g = [], cek = [];
+  const { en: W, derin: D, boy: H } = PORT.kitaplik, t = 25, g = [];
   g.push(aralik(-W / 2, -W / 2 + t, -D / 2, D / 2, 0, H), aralik(W / 2 - t, W / 2, -D / 2, D / 2, 0, H));
   g.push(aralik(-W / 2 + t, W / 2 - t, -D / 2 + 40, D / 2, 0, 80));
   for (const z of RAF_Z) g.push(aralik(-W / 2 + t, W / 2 - t, -D / 2, D / 2, z, z + t));
   g.push(aralik(-W / 2 + t, W / 2 - t, D / 2 - 10, D / 2, 80, H));
-  for (const [z0, z1] of [[83, 388], [391, 697]]) {
-    cek.push(aralik(-W / 2 + t + 2, W / 2 - t - 2, -D / 2 - 2, -D / 2 + 18, z0, z1 - 28));
-    cek.push(aralik(-W / 2 + t + 2, W / 2 - t - 2, -D / 2 + 6, -D / 2 + 18, z1 - 28, z1));
-  }
   const kutu = (w, d, h, x, y, z, kapakYuz) => {
     const geo = new THREE.BoxGeometry(w, d, h);
     const yanH = ATLAS_HC(10 + Math.floor(r() * 6)), kapak = ATLAS_HC(Math.floor(r() * 10));
@@ -205,15 +201,50 @@ function kitaplikGovde(r, { yerler, kutular, kitaplar }) {
     }
   };
   for (let i = 0; i < 4; i++) duzen(i + Math.floor(r() * 2), RAF_Z[i] + t, RAF_Z[i + 1] - RAF_Z[i] - t, i < 2);
-  return { govde: g, cekmece: cek };
+  return { govde: g };
 }
 // Sol duvara: yerel önü −y → dünya +x (rotateZ +90°), arkası duvarda
 const solDuvara = (geo, yc, derin) => geo.rotateZ(Math.PI / 2).translate(DUVAR_SOL + derin / 2, yc, 0);
+// Kitaplığın altındaki 2 üst üste çekmece: her biri ayrı grup, açılabilir (+x dünya), içi boş gerçek hacim (mm, Z yukarı)
+function kitaplikCekmeceleri(M) {
+  const { en: W, derin: D } = PORT.kitaplik, t = 25;
+  const bantlar = [[83, 388, 'kitaplik_cekmece_alt'], [391, 697, 'kitaplik_cekmece_ust']];
+  const x0 = -W / 2 + t + 10, x1 = W / 2 - t - 10; // gövde iç yan duvarlardan 10 mm ray payı
+  const y0 = -D / 2 + 18, y1 = D / 2 - 25;          // ön yüzün arkasından arkalığın 15 mm önüne (kutu derinliği 327 mm)
+  const wt = 14, ft = 12, bh = 215;                 // yan/arka/iç-ön duvar kalınlığı 14 mm, iç taban 12 mm, dış kutu yüksekliği 215 mm
+  return bantlar.map(([z0, z1, ad], i) => {
+    const g = new THREE.Group();
+    g.name = ad;
+    const onGeo = [
+      aralik(-W / 2 + t + 2, W / 2 - t - 2, -D / 2 - 2, -D / 2 + 18, z0, z1 - 28),
+      aralik(-W / 2 + t + 2, W / 2 - t - 2, -D / 2 + 6, -D / 2 + 18, z1 - 28, z1),
+    ].map((x) => solDuvara(x, PORT.kitaplik.y, D));
+    const zb = z0 + 8;
+    const kasaGeo = [
+      aralik(x0, x1, y0, y1, zb, zb + ft),                                   // iç taban
+      aralik(x0, x0 + wt, y0, y1, zb + ft, zb + bh),                         // sol yan duvar
+      aralik(x1 - wt, x1, y0, y1, zb + ft, zb + bh),                         // sağ yan duvar
+      aralik(x0 + wt, x1 - wt, y1 - wt, y1, zb + ft, zb + bh),               // arka duvar
+      aralik(x0 + wt, x1 - wt, y0, y0 + wt, zb + ft, zb + bh),               // iç ön duvar
+    ].map((x) => solDuvara(x, PORT.kitaplik.y, D));
+    const onMesh = birlesik(onGeo, M.meseKoyu), kasaMesh = birlesik(kasaGeo, M.mese);
+    onMesh.name = `${ad}_on`;
+    kasaMesh.name = `${ad}_kasa`;
+    g.add(onMesh, kasaMesh);
+    g.userData.cekmece = {
+      index: i, ad, band: [z0, z1], kapaliX: 0, maksAcik: 280, acikMm: 0, hedefMm: 0,
+      icHacim: { en: x1 - x0 - 2 * wt, derin: y1 - y0 - 2 * wt, yukseklik: bh - ft, tabanZ: zb + ft },
+    };
+    return g;
+  });
+}
 function kitaplik(M) {
   const grup = new THREE.Group(), r = rnd(91), K = PORT.kitaplik;
   const k = { yerler: [], kutular: [], kitaplar: [] };
-  const { govde, cekmece } = kitaplikGovde(r, k);
-  grup.add(birlesik(govde.map((g) => solDuvara(g, K.y, K.derin)), M.mese), birlesik(cekmece.map((g) => solDuvara(g, K.y, K.derin)), M.meseKoyu));
+  const { govde } = kitaplikGovde(r, k);
+  const cekmeceler = kitaplikCekmeceleri(M);
+  grup.add(birlesik(govde.map((g) => solDuvara(g, K.y, K.derin)), M.mese), ...cekmeceler);
+  grup.userData.cekmeceler = cekmeceler;
   grup.add(birlesik(k.kutular.map((g) => solDuvara(g, K.y, K.derin)), new THREE.MeshStandardMaterial({ map: kutuAtlasi(), roughness: 0.7, envMapIntensity: 0.6 })));
   const kitapR = [0x7d3b2d, 0x2f4858, 0xd8c49a, 0x4b6043, 0xa4683a, 0x1f2f3a, 0xc2b59b, 0x6b2e3e, 0xb9a26a];
   const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.75, envMapIntensity: 0.6 }), k.kitaplar.length);
@@ -442,13 +473,43 @@ export function portfolyoIskelet(scene, { lang = 'tr', reduce = false, hafif = f
     ekran: [ROOM.x1 - 120, E.y, E.z + ekranH + 50],
     armut: [AR.x + 60, AR.y, 1180],
   };
-  let ekranGoruldu = -1e9; // ekranın ağlarından biri son çizildiğinde (onBeforeRender yalnız kadrajdaki ağda çağrılır)
+  let ekranGoruldu = -1e9, sonT = null; // ekranın ağlarından biri son çizildiğinde (onBeforeRender yalnız kadrajdaki ağda çağrılır)
+  const cekmeceler = () => nesne.kitaplik.children.find((c) => c.userData.cekmeceler)?.userData.cekmeceler ?? [];
+  function cekmece(index, acik, { sure = 0 } = {}) {
+    const liste = cekmeceler(), hedef = [];
+    if (index === 'hepsi' || index === 'all') hedef.push(...liste);
+    else if (liste[index]) hedef.push(liste[index]);
+    if (!hedef.length) return [];
+    const mm = (x, c) => Math.max(0, Math.min(c.maksAcik, typeof x === 'boolean' ? (x ? c.maksAcik : 0) : Number(x) || 0));
+    const hiz = sure > 0 ? Math.max(10, 280 / sure) : 0;
+    for (const g of hedef) {
+      const c = g.userData.cekmece;
+      c.hedefMm = mm(acik, c);
+      if (sure <= 0 || reduce) { c.acikMm = c.hedefMm; c.hiz = 0; g.position.x = c.kapaliX + c.acikMm; }
+      else c.hiz = hiz;
+    }
+    return hedef.map((g) => ({ ad: g.name, acikMm: g.userData.cekmece.acikMm, hedefMm: g.userData.cekmece.hedefMm }));
+  }
   // parcalar(): tıklanabilir küçük eşyalar (2026-11-03 v5; core/oda-sunum.js): rafın kutuları, kitaplığın eserleri ve kitapları
   const P = { nesne, yerler, ekran: null, dolu: false, armut: null,
+    get cekmeceler() { return cekmeceler(); },
+    cekmece,
     parcalar() {
       const kit = nesne.kitaplik.children.find((c) => c.userData.kitaplar), raf = nesne.oyunlar.children.find((c) => c.userData.kutular);
-      return { oyun: raf?.userData.kutular ?? [], eser: kit?.userData.eserler ?? [], kitap: kit?.userData.kitaplar ?? null };
-    }, update(t) { if (performance.now() - ekranGoruldu < 500) P.ekran?.update?.(t); } };
+      return { oyun: raf?.userData.kutular ?? [], eser: kit?.userData.eserler ?? [], kitap: kit?.userData.kitaplar ?? null, cekmeceler: kit?.userData.cekmeceler ?? [] };
+    },
+    update(t) {
+      if (performance.now() - ekranGoruldu < 500) P.ekran?.update?.(t);
+      const dt = sonT === null ? 0 : Math.min(0.1, Math.max(0, t - sonT));
+      sonT = t;
+      if (dt > 0) for (const g of cekmeceler()) {
+        const c = g.userData.cekmece;
+        if (!c || Math.abs(c.acikMm - c.hedefMm) < 0.05) continue;
+        const step = (c.hiz || 600) * dt;
+        c.acikMm = Math.abs(c.hedefMm - c.acikMm) <= step ? c.hedefMm : c.acikMm + Math.sign(c.hedefMm - c.acikMm) * step;
+        g.position.x = c.kapaliX + c.acikMm;
+      }
+    } };
   let soz = null;
   // derle(nesne, sahne) → Promise (core/story.js story.derle): her parça sahneye girmeden önce gölgelendiricileri paralel
   // derlenir; yoksa ilk göründüğü karede eşzamanlı derleniyordu (telefon taklidinde genel plana dönüşte ~250 ms donma)
@@ -488,6 +549,7 @@ export function portfolyoIskelet(scene, { lang = 'tr', reduce = false, hafif = f
     const esyaM = await modul('./cati-esya.js');
     if (esyaM?.armut) {
       const A = PORT.armut, a = esyaM.armut({ seed: 1 });
+      a.name = 'armut';
       a.position.set(A.x, A.y, 0);
       a.rotation.z = A.rz;
       scene.add(await hazir(tiklanmaz(a)));

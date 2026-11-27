@@ -26,10 +26,6 @@ export const ESERLER = [
     ad: { tr: 'Akademi Atlısı', en: 'Academy Rider' },
     desc: { tr: 'Bütün hayatını aile baskısıyla yarış atı gibi geçirdi.', en: 'A whole life spent like a racehorse, driven by family pressure.' },
     olcu: { tr: '18 cm · Ø 10 cm · 1,3 kg · taş tozu döküm, elle bitirme', en: '18 cm · Ø 10 cm · 1.3 kg · stone-dust cast, hand finished' } },
-  { id: 'oguz-kagan', model: '../assets/cati/modeller/oguz-kagan.glb', ton: 0xd9d5cd, gorsel: null, detay: null,
-    ad: { tr: 'Oğuz Kağan', en: 'Oghuz Kaghan' },
-    desc: { tr: 'Serinin bir başka karakteri.', en: 'Another character from the series.' },
-    olcu: null },
 ];
 
 // Atölyeden çıkan diğer işler (fotoğraf); kitaplık kartında

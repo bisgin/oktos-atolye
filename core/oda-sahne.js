@@ -262,7 +262,8 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   const slots = {};
   const YUVA_YERI = Object.fromEntries(GORUNEN.map((z) => [z.yer, z.id])); // sahne yeri → görünen yuva
   const yerOf = (id) => ZONES.find((z) => z.id === id)?.yer ?? null;    // yuva → sahne yeri
-  const KURULACAK = Object.keys(DEKOR).length + 1; // dekorlu yerler + anahtar halkası (açılış çubuğu)
+  const kurulumIsleri = [];
+  let kurulacak = 0; // çalışacak yerlestir/ilerle adım sayısından dinamik hesaplanır
   let kurulan = 0;
   let cayBuhari = null; // balkondaki çaydan yükselen buhar (update'te tıklar)
   const ledler = []; // robot süpürgenin sarı ve mavi durum ışığı (malzemeleri)
@@ -272,7 +273,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   const agiz = (m) => m?.userData.soil ?? m?.userData.h; // bitki toprağa (yoksa saksının ağzına) oturur
   const tag = (o, zone) => { o.traverse((x) => { x.userData.hotspot = zone; }); return o; };
   async function ilerle() {
-    dispatchEvent(new CustomEvent('oda-kurulum', { detail: ++kurulan / KURULACAK })); // açılış çubuğu
+    dispatchEvent(new CustomEvent('oda-kurulum', { detail: kurulacak ? Math.min(1, ++kurulan / kurulacak) : 1 })); // açılış çubuğu
     await yieldMain();
   }
   // Ürünün modeli; modeli olmayan üründe yuvanın dekoru. Önbellekte üretimin sözü (promise) durur: önceden üretme ile
@@ -315,6 +316,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     await ilerle();
     return m;
   }
+  const yerlestirEkle = (yer, host, opts = {}) => { kurulumIsleri.push(() => yerlestir(yer, host, opts)); };
 
   // ---- çekmeceli dolap; üst çekmece raylı, −y yönünde açılır; içinde Kutu aracının çekmeceye uyan şablonları ----
   const PED = PEDESTAL;
@@ -337,16 +339,16 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   }
   place(drawer, [px, py, 490]);
   const DRAWER_Y = py;
-  await yerlestir('cekmece', place(new THREE.Group(), [0, -10, 10], drawer)); // organizer; sticker yuvasının yeri
+  yerlestirEkle('cekmece', place(new THREE.Group(), [0, -10, 10], drawer)); // organizer; sticker yuvasının yeri
 
   // ---- masanın üstü: kalemlik (monitörün solunda; figur yuvasının çapası) ----
   const penZone = new THREE.Group();
   scene.add(penZone);
-  await yerlestir('kalemlik', place(new THREE.Group(), A.pencup, penZone));
+  yerlestirEkle('kalemlik', place(new THREE.Group(), A.pencup, penZone));
   // Kalemliğin önünde ayaklı kartvizit (dekor)
   const kvZone = new THREE.Group();
   scene.add(kvZone);
-  await yerlestir('kartvizit', place(new THREE.Group(), A.kartvizit, kvZone));
+  yerlestirEkle('kartvizit', place(new THREE.Group(), A.kartvizit, kvZone));
 
   // ---- klavye (hafif eğik, arkası ayaklı): Esc, Enter ve yukarı ok boş (MX anahtarı); dekoru o tuşlara başlık takar
   // ve klavyenin önüne aynı tasarımın anahtarlığını koyar ----
@@ -364,7 +366,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     yer: kb.matrixWorld.clone().invert().multiply(new THREE.Matrix4().compose(new THREE.Vector3(A.clickers[0], A.clickers[1], A.clickers[2]),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), A.clickers[3]), new THREE.Vector3(1, 1, 1))),
   };
-  await yerlestir('klavye', kb);
+  yerlestirEkle('klavye', kb);
 
   // ---- alt rafta modem ve üstünde QR Wi-Fi standı (dekor); raf yuvası görünürse (diorama plakaları, 2026-11-04)
   // seçili plaka rafın ortasında (A.plakalar, bir seferde tek plaka), modem ve standı sağ uca kayar (RAF_KAY) ----
@@ -382,14 +384,16 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   }
   const qrYeri = place(new THREE.Group(), [-160, -15, MODEM.h], place(new THREE.Group(), kay(A.qrHolder), modemZone));
   if (rafYuva) {
-    qrYeri.add(await dekorModeli('modem', { lang }));
-    await yuvaKur(YUVA_YERI.modem, rafYuva, null);
-    await ilerle();
-  } else await yerlestir('modem', qrYeri);
+    kurulumIsleri.push(async () => {
+      qrYeri.add(await dekorModeli('modem', { lang }));
+      await yuvaKur(YUVA_YERI.modem, rafYuva, null);
+      await ilerle();
+    });
+  } else yerlestirEkle('modem', qrYeri);
 
   // ---- balkon kapısının üstünde 3D Yazı plakası ("Oksijen alma alanı"; dekor) ----
   const sign = place(new THREE.Group(), A.sign);
-  await yerlestir('tabela', sign);
+  yerlestirEkle('tabela', sign);
 
   // ---- v8 (2026-11-04, kullanıcı kararı): sağ duvardaki çerçeveler (Painter rölyefi, resimli yapboz ve onun maske
   // yuvası) kalktı; oda yalnız portfolyo. Kodu git geçmişinde (frameOf, A.frameA/frameB) ----
@@ -406,7 +410,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     const hero = place(new THREE.Group(), [A.sillL[0] - 115, A.sillL[1], A.sillL[2]], pots);
     const plant = pilot?.cicek.cicek_a ?? sprout();
     hero.add(plant);
-    await yerlestir('saksilar', hero, { plant });
+    yerlestirEkle('saksilar', hero, { plant });
     // Yanında çiçekli ikinci saksı. (Sağ pervazdaki boş saksı ve balkondaki büyük saksılar kullanıcı isteğiyle kalktı.)
     const v = place(vaseModel('tulip', {}, pilot?.saksi), [A.sillL[0] + 115, A.sillL[1], A.sillL[2]], pots);
     const cicekB = pilot ? pilot.cicek.cicek_b : sprout(0.8);
@@ -433,7 +437,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   }
   const tableItems = new THREE.Group();
   scene.add(tableItems);
-  await yerlestir('balkonMasa', place(new THREE.Group(), [A.table[0] + 80, A.table[1] + 60, 722, -0.3], tableItems));
+  yerlestirEkle('balkonMasa', place(new THREE.Group(), [A.table[0] + 80, A.table[1] + 60, 722, -0.3], tableItems));
 
   // ---- mini buzdolabı (sağ duvar, ön yüzü −x): üst rafta pastada süs, iki raf yiyecekle dolu, kapakta mıknatıslar;
   // üstünde tablada Text Flip (hepsi dekor; kapak kapalı durur) ----
@@ -486,7 +490,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   kapakYuzu.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0)));
   kapakYuzu.position.set(-26.5, -F.w / 2, 0);
   door.add(kapakYuzu);
-  await yerlestir('miknatis', kapakYuzu);
+  yerlestirEkle('miknatis', kapakYuzu);
   // Kapak raflarında markasız içecekler (pilot): üst rafta üç kutu, altta cam su şişesi ve kutu (kapağın yerel düzleminde)
   if (pilot) {
     const O = await import('./oda-ortam.js');
@@ -541,7 +545,11 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   }
   const flipZone = place(new THREE.Group(), [A.fridge[0], A.fridge[1], F.h, -Math.PI / 2 + 0.5]);
   flipZone.add(P.mesh(P.cyl(90, 90, 12, 32), M.dark));
-  await yerlestir('flip', place(new THREE.Group(), [0, 0, 12], flipZone));
+  yerlestirEkle('flip', place(new THREE.Group(), [0, 0, 12], flipZone));
+
+  // Kurulum adımı sayısı kayıttan dinamik hesaplanır; ilerle() her adımın sonunda yüzdeyi %100'e ilerletir
+  kurulacak = kurulumIsleri.length;
+  for (const is of kurulumIsleri) await is();
 
   // ---- pilot: pişmiş kabuk, gökyüzü, yansıma, huzmeler, ürün gölgesinin pişmiş mermere düşmesi ----
   if (pilot) {
@@ -748,7 +756,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     },
     // Portfolyo köşesi: TV denetçisi (core/cati-ekran.js; kart adım listesini buradan sürer) ve Biggie'nin işaretçisiz
     // durakları için nesneler (sunum tıklamayı bunlarla yakalar): buzdolabi, cop (userData.agiz: elmanın düşeceği yer), masa
-    portfolyo: { get ekran() { return port.ekran; }, yukle: (derle) => port.doldur(derle).then((r) => { kadraj.yenile(); return r; }), get dolu() { return !!port.dolu; }, parcalar: () => port.parcalar?.() ?? null, get armut() { return port.armut ?? null; } },
+    portfolyo: { get ekran() { return port.ekran; }, yukle: (derle) => port.doldur(derle).then((r) => { kadraj.yenile(); return r; }), get dolu() { return !!port.dolu; }, parcalar: () => port.parcalar?.() ?? null, get armut() { return port.armut ?? null; }, get cekmeceler() { return port.cekmeceler ?? []; }, cekmece: (i, acik, o) => port.cekmece?.(i, acik, o) ?? null },
     nesne: (id) => (id === 'cop' ? port.nesne.cop : istasyonNesne(id)) ?? slots[id]?.host ?? null,
     // v8.5: robot süpürgenin sürücüsü (core/oda-robot.js; sunum Biggie'yi bağlar, Biggie'nin yolu robotun yerini engel sayar)
     get robot() { return robot; },

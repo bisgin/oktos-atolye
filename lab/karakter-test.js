@@ -10,6 +10,8 @@ import { OLCU } from '../core/oda-olcu.js';
 import { ENGEL, PORT } from '../core/oda-portfolyo.js';
 import { BIGGIE_DURAK } from '../core/oda-yerler.js';
 import { robotSurucu, rotaPayi, ROTA, ROBOT_R } from '../core/oda-robot.js';
+import { ESERLER } from '../core/cati-veri.js';
+import { armut as armutModel } from '../core/cati-esya.js';
 
 const KARE = 1 / 60;
 const sonuc = [];
@@ -78,8 +80,8 @@ function sahteGltf() {
   });
   return { scene, animations };
 }
-// Sahte oda: masanın altına itilmiş katlı koltuk (sırt öne katlı, oturak inik), oda-blender.py'deki adlarla
-function sahteOda() {
+// Sahte oda: masanın altına itilmiş katlı koltuk; isteğe bağlı gerçek armut ağı, büst ve oyun kutuları
+function sahteOda({ ek = false } = {}) {
   const scene = new THREE.Scene(), C = OLCU.CHAIR;
   const koltuk = new THREE.Group(), ust = new THREE.Group(), sirt = new THREE.Group();
   koltuk.name = 'koltuk'; ust.name = 'koltuk_ust'; sirt.name = 'koltuk_sirt';
@@ -92,7 +94,43 @@ function sahteOda() {
   ust.add(oturak, sirt);
   koltuk.add(ust);
   scene.add(koltuk);
-  return scene;
+  let parcalar = null, armutObj = null;
+  if (ek) {
+    armutObj = armutModel({ seed: 1 });
+    armutObj.name = 'armut';
+    armutObj.position.set(PORT.armut.x, PORT.armut.y, 0);
+    armutObj.rotation.z = PORT.armut.rz;
+    scene.add(armutObj);
+    const kit = new THREE.Group(), eser = [];
+    const modelEserler = ESERLER.filter((e) => e.model);
+    modelEserler.forEach((e, i) => {
+      const kap = new THREE.Group();
+      const boxM = new THREE.Mesh(new THREE.BoxGeometry(120, 120, 280), new THREE.MeshStandardMaterial());
+      kap.add(boxM);
+      const z0 = i === 0 ? 725 : 1105;
+      kap.position.set(-1805, 220, z0 + 140);
+      kap.rotation.z = Math.PI / 2;
+      kap.userData.parca = { tur: 'eser', ad: e.id, bust: true, eser: e };
+      kit.add(kap);
+      eser.push(kap);
+    });
+    scene.add(kit);
+    const raf = new THREE.Group(), oyun = [];
+    (OLCU.OYUN_KUTU ?? []).forEach((k, i) => {
+      const [w, d, h] = k.olcu;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), new THREE.MeshStandardMaterial());
+      m.name = `oyun-${i + 1}`;
+      m.position.fromArray(k.merkez);
+      m.quaternion.fromArray(k.q).normalize();
+      const ustQ = new THREE.Quaternion().fromArray(k.ust_q).normalize();
+      m.userData.parca = { tur: 'oyun', no: i, yuva: { p: m.position.clone(), q: m.quaternion.clone() }, ustQ, kalin: Math.min(w, d, h), olcu: [w, d, h] };
+      raf.add(m);
+      oyun.push(m);
+    });
+    scene.add(raf);
+    parcalar = { eser, oyun, kitap: null };
+  }
+  return { scene, parcalar, armutObj };
 }
 // Sahte denetleyici: genel plan uzakta; klavye durağı masa başındaki karakteri kaplar (kenar gerekir), saksı kaplamaz
 function sahteHikaye() {
@@ -108,11 +146,12 @@ function sahteHikaye() {
 }
 
 // Bir karakter ve onu kare kare süren saat. iz: klip ve yer değiştikçe { t, klip, yer } (t sahte saatin saniyesi)
-function kur({ zorla = 'merdiven', otur = 'otur', reduce = false, sunum = false } = {}) {
+function kur({ zorla = 'merdiven', otur = 'otur', reduce = false, sunum = false, ek = false } = {}) {
   localStorage.setItem('oktos.karakter.son.otur', otur === 'otur' ? 'otur2' : 'otur'); // iki seçenekten öteki seçilir
   const k = karakterOlustur(sahteGltf(), { reduce, zorla, sunum });
   const hikaye = sahteHikaye();
-  k.sahneye(sahteOda(), {});
+  const oda = sahteOda({ ek });
+  k.sahneye(oda.scene, {});
   k.bagla(hikaye);
   const D = k.debug, iz = [];
   let t = 0;
@@ -124,7 +163,7 @@ function kur({ zorla = 'merdiven', otur = 'otur', reduce = false, sunum = false 
     if (!son || son.klip !== d.klip || son.yer !== d.yer) iz.push({ t, klip: d.klip, yer: d.yer });
   };
   const s = {
-    k, D, hikaye, iz,
+    k, D, hikaye, iz, oda,
     get t() { return t; },
     async sure(sn) { for (let i = 0; i < Math.round(sn / KARE); i++) await adim(); },
     async kadar(f, sn = 60) { for (let i = 0; i < Math.round(sn / KARE) && !f(); i++) await adim(); return !!f(); },
@@ -560,6 +599,169 @@ async function azalt() {
   kontrol('yukarı: görünmez, üstte', k.durum.yer === 'ust' && !D.ben.gorunur && D.bekleyen() === 0, k.durum);
 }
 
+let otonomSonuc = null;
+async function faz1bOzellikler() {
+  grup = 'Faz 1b: büst, kutu, armut TV, çakışma, Oğuz Kağan';
+  kontrol('Oğuz Kağan ESERLER listesinden kaldırıldı (2 büst kaldı)',
+    !ESERLER.some((e) => e.id === 'oguz-kagan') && ESERLER.filter((e) => e.model).length === 2,
+    ESERLER.map((e) => e.id));
+
+  // 1. tutBekle bolum mikro döngüsü korunur (armut_yat eller ensede TV pozu)
+  {
+    const s = kur({ sunum: true, ek: true }), { k } = s;
+    const armD = BIGGIE_DURAK.find((d) => d.id === 'armut');
+    const dur = (k.meta('armut_yat')?.eller_ensede ?? 97) + 10;
+    k.masayaKoy();
+    k.durakaGit({ ...armD, dizi: [{ klip: 'armut_yat', sure: (dur - 1) / 30 }], tut: { klip: null, bolum: [dur, dur + 0.5] } });
+    const tuttu = await s.kadar(() => k.tutuyor, 20);
+    await s.sure(1.5);
+    const kz = k.klipZamani();
+    kontrol('tutBekle bolum mikro döngüsü armut_yat pozunu tutar (armut_uyukla\'ya atlamaz)',
+      tuttu && kz?.ad === 'armut_yat' && Math.abs(kz.kare - dur) <= 2, kz);
+    kontrol('armutEzici TV izleme pozunda armudu tam ezer (oturak ≤ 260 mm)',
+      (k.armut?.u ?? 0) > 0.99 && (k.armut?.oturak ?? 999) <= 260, k.armut);
+  }
+
+  // 2. Otonom armut:tv ve armut:uyukla + ezilme ve geri kalkış
+  {
+    const s = kur({ sunum: true, ek: true }), { k, D, oda } = s;
+    k.sunumAyar({ engel: ENGEL, parcalar: () => oda.parcalar, armut: oda.armutObj });
+    D.yanEylemKuyruk.push('armut:tv', 'armut:uyukla');
+    k.masayaKoy();
+    D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'armut', 30);
+    const tvSunk = await s.kadar(() => (k.armut?.u ?? 0) > 0.98 && k.durum.klip === 'armut_yat', 10);
+    await s.kadar(() => D.programGunluk.some((e) => e.eylem === 'armut' && e.altTur === 'tv'), 40);
+    const tvKayit = D.programGunluk.find((e) => e.eylem === 'armut' && e.altTur === 'tv');
+    kontrol('armut:tv armut_yat → eller ensede → armut_kalk + ezilme',
+      tvSunk && tvKayit && tvKayit.sure <= 30 && tvKayit.klipler.includes('armut_yat') && tvKayit.klipler.includes('armut_kalk') && !tvKayit.klipler.includes('armut_uyukla'),
+      tvKayit);
+    // İkinci masa döngüsünü beklemeden bitir ki armut:uyukla sıraya girsin
+    if (await s.kadar(() => k.aktifEylem?.eylem === 'masa', 30)) D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'armut', 30);
+    const uykSunk = await s.kadar(() => (k.armut?.u ?? 0) > 0.98 && k.durum.klip === 'armut_uyukla', 20);
+    await s.kadar(() => D.programGunluk.some((e) => e.eylem === 'armut' && e.altTur === 'uyukla'), 40);
+    await s.sure(1.5);
+    const uykKayit = D.programGunluk.find((e) => e.eylem === 'armut' && e.altTur === 'uyukla');
+    kontrol('armut:uyukla akışı + kalkınca armut toparlanır (u < 0.25)',
+      uykSunk && uykKayit && uykKayit.klipler.includes('armut_uyukla') && (k.armut?.u ?? 1) < 0.25, { uykKayit, armut: k.armut });
+  }
+
+  // 3. Otonom kitaplık büst + ziyaretçi meşgul büstünü almama + açınca hemen yerine koyma
+  {
+    const s = kur({ sunum: true, ek: true }), { k, D, oda } = s;
+    const b0 = oda.parcalar.eser[0], b1 = oda.parcalar.eser[1];
+    const p1Orig = b1.position.clone();
+    let mesgulObj = b0; // kullanıcı ilk büstü açmış
+    k.sunumAyar({ engel: ENGEL, parcalar: () => oda.parcalar, mesgul: (t, o) => t === 'bust' && !!mesgulObj && (!o || o === mesgulObj), armut: oda.armutObj });
+    D.yanEylemKuyruk.push('kitaplik:bust', 'kitaplik:bust');
+    k.masayaKoy();
+    D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'kitaplik' && k.tutulanNesne?.tur === 'bust', 30);
+    const secilenAd = k.tutulanNesne?.ad;
+    const gosterim = await s.kadar(() => Math.abs(k.durum.psi) < 0.2 && k.ustKlip === 'bust_tut', 12);
+    kontrol('ziyaretçide açık büstü (b0) almaz, b1\'i alıp genel kameraya döner',
+      secilenAd === b1.userData.parca.eser.id && gosterim, { secilenAd, psi: k.durum.psi, ust: k.ustKlip });
+    const bitti1 = await s.kadar(() => D.programGunluk.some((e) => e.eylem === 'kitaplik'), 35);
+    kontrol('kitaplık büst eylemi ≤ 30 sn ve büst rafa yerine döner',
+      bitti1 && D.programGunluk[0].sure <= 30 && b1.position.distanceTo(p1Orig) < 1, { sure: D.programGunluk[0]?.sure, dist: b1.position.distanceTo(p1Orig) });
+
+    // İkinci turda: Biggie bütü tutuyorken ziyaretçi o büstü açar -> hemen bırakır
+    mesgulObj = null;
+    if (await s.kadar(() => k.aktifEylem?.eylem === 'masa', 30)) D.masaBitir();
+    await s.kadar(() => D.programGunluk.length === 1 && k.aktifEylem?.eylem === 'kitaplik' && k.tutulanNesne?.tur === 'bust' && k.ustKlip === 'bust_tut', 40);
+    const tKes = s.t;
+    const tut = k.tutulanNesne;
+    mesgulObj = tut?.obj ?? null;
+    k.ziyaretciAldi('bust', tut?.obj ?? null);
+    const cabukBirakti = await s.kadar(() => D.programGunluk.length >= 2 && !k.tutulanNesne, 12);
+    kontrol('kullanıcı Biggie\'deki büstü açınca beklemez, yerine koyup biter (≤ 8 sn)',
+      cabukBirakti && (s.t - tKes) <= 8 && D.programGunluk.at(-1).eylem === 'kitaplik', { gecen: +(s.t - tKes).toFixed(2) });
+  }
+
+  // 4. Otonom kutu oyunu + kullanıcı kutuyu açınca devir/kalkış
+  {
+    const s = kur({ sunum: true, ek: true }), { k, D, oda } = s;
+    let mesgulKutu = null;
+    k.sunumAyar({ engel: ENGEL, parcalar: () => oda.parcalar, mesgul: (t, o) => t === 'oyun' && !!mesgulKutu && (!o || o === mesgulKutu), armut: oda.armutObj });
+    D.yanEylemKuyruk.push('oyun_rafi:kutu', 'oyun_rafi:kutu');
+    k.masayaKoy();
+    D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'oyun_rafi' && k.tutulanNesne?.tur === 'oyun', 30);
+    const m = k.tutulanNesne?.obj;
+    const pOrig = m.userData.parca.yuva.p.clone();
+    const ustte = await s.kadar(() => m.position.z > 400, 12);
+    const cevirdi = await s.kadar(() => k.durum.klip === 'kutu_cevir_sag', 10);
+    const bitti = await s.kadar(() => D.programGunluk.some((e) => e.eylem === 'oyun_rafi'), 30);
+    const kay = D.programGunluk.find((e) => e.eylem === 'oyun_rafi');
+    kontrol('otonom oyun kutusu raf üstüne konur, çevrilir, yerine konur (≤ 30 sn)',
+      ustte && cevirdi && bitti && kay.sure <= 30 && m.position.distanceTo(pOrig) < 1
+        && sirali(kay.klipler.map((klip) => ({ klip })), ['diz_cok', 'kutu_al_diz', 'kutu_cevir_sag', 'kutu_cevir_sol', 'kutu_rafa_birak', 'diz_kalk']),
+      kay);
+
+    // İkinci turda: Biggie kutuyu tutuyorken kullanıcı aynı kutuyu açar
+    if (await s.kadar(() => k.aktifEylem?.eylem === 'masa', 30)) D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'oyun_rafi' && k.tutulanNesne?.obj && k.tutulanNesne.obj.position.z > 400, 40);
+    const tut2 = k.tutulanNesne;
+    const hedefZiyaret = new THREE.Vector3(1950, -100, 520);
+    mesgulKutu = tut2.obj;
+    k.ziyaretciAldi('oyun', tut2.obj);
+    tut2.obj.position.copy(hedefZiyaret); // ziyaretçi paneli kutuyu raf üstünde tutuyor varsayımı
+    const kalkti = await s.kadar(() => D.programGunluk.filter((e) => e.eylem === 'oyun_rafi').length >= 2, 10);
+    kontrol('kullanıcı Biggie\'nin kutusunu açınca Biggie kutuyu geri çekmez ve hemen kalkar',
+      kalkti && tut2.obj.position.distanceTo(hedefZiyaret) < 1, { pos: tut2.obj.position.toArray().map(Math.round) });
+  }
+}
+
+async function otonomProgram() {
+  grup = 'Otonom program (Faz 1b: 11 dk + otonom eylemler)';
+  const s = kur({ zorla: 'merdiven', sunum: true, ek: true }), { k, D, oda } = s;
+  k.sunumAyar({ engel: ENGEL, parcalar: () => oda.parcalar, armut: oda.armutObj });
+  kontrol('AYAR program ayarları (masaMin 30, masaMax 60, yanMax 30)', AYAR.masaMin === 30 && AYAR.masaMax === 60 && AYAR.yanMax === 30 && Array.isArray(AYAR.yanEylemler) && AYAR.yanEylemler.length >= 5, AYAR);
+  const danslar = ['dans_lahana', 'dans_runningman', 'dans_tavuk', 'dans_twist'];
+  kontrol('4 dans klibi meta listesinde (JS kaydı)', danslar.every((a) => k.klipVar(a) && k.meta(a)?.sure > 0), danslar.map((a) => [a, k.klipVar(a), k.meta(a)?.sure]));
+
+  let dinleyiciSayisi = 0;
+  const origOnChange = () => {};
+  const sahteHost = { addEventListener: () => { dinleyiciSayisi++; } };
+  const sahteS = { ...sahteHikaye(), renderer: { domElement: { parentElement: sahteHost } }, api: { onChange: origOnChange } };
+  k.bagla(sahteS);
+  kontrol('tıklama/hover/şablon tepkisi kapalı (0 dinleyici, onChange sarmalanmaz)', dinleyiciSayisi === 0 && sahteS.api.onChange === origOnChange, { dinleyiciSayisi });
+
+  k.bagla(s.hikaye);
+  k.masayaKoy();
+  const dt = 1 / 30;
+  let simT = 0;
+  for (let i = 0; i < 21600; i++) {
+    D.update(simT, dt);
+    await bosalt();
+    simT += dt;
+  }
+  const gunluk = k.gunluk;
+  const masalar = gunluk.filter((e) => e.tur === 'masa');
+  const yanlar = gunluk.filter((e) => e.tur === 'yan');
+  let artArdaTekrar = 0;
+  for (let i = 1; i < yanlar.length; i++) if (yanlar[i].eylem === yanlar[i - 1].eylem) artArdaTekrar++;
+  const yanMaxSn = yanlar.length ? Math.max(...yanlar.map((e) => e.sure)) : 0;
+  const cesit = new Set(yanlar.map((e) => e.eylem));
+  kontrol('12 dk günlükte en az 5 masa ve 6 yan eylem tamamlandı', masalar.length >= 5 && yanlar.length >= 6, { masa: masalar.length, yan: yanlar.length, toplamSn: +simT.toFixed(1) });
+  kontrol('masada kalış süreleri 30–60 sn aralığında', masalar.every((e) => e.sure >= 30 && e.sure <= 60), masalar.map((e) => e.sure));
+  kontrol('her yan eylem ≤ 30 sn (yürüme hariç)', yanlar.every((e) => e.sure > 0 && e.sure <= 30), yanlar.map((e) => [e.eylem, e.sure]));
+  kontrol('aynı yan eylem art arda tekrarlanmaz (0 tekrar)', artArdaTekrar === 0, yanlar.map((e) => e.eylem));
+  kontrol('armut, kitaplık ve oyun rafı otonom çeşitlerde yer aldı', ['armut', 'kitaplik', 'oyun_rafi'].every((x) => cesit.has(x)), [...cesit]);
+  otonomSonuc = {
+    toplam_sn: +simT.toFixed(1),
+    masa_sayisi: masalar.length,
+    masa_sureleri: masalar.map((e) => e.sure),
+    yan_eylem_sayisi: yanlar.length,
+    yan_eylem_max_sn: yanMaxSn,
+    art_arda_tekrar: artArdaTekrar,
+    cesitler: [...cesit],
+    alt_turler: yanlar.map((e) => [e.eylem, e.altTur ?? null]),
+    gunluk,
+  };
+}
+
 // ---- çalıştır ----
 function goster(o) {
   document.getElementById('ozet').textContent = `${o.kaldi ? 'KALDI' : 'GEÇTİ'}: ${o.gecti} geçti, ${o.kaldi} kaldı (${o.sn} sn)`;
@@ -587,7 +789,7 @@ async function calistir() {
   const geri = tohumla(20261020), t0 = performance.now();
   try {
     bilgi = await glbBilgi();
-    const senaryo = [() => inisMasa('merdiven'), () => inisMasa('ip'), kenarDonme, iptal, () => kalkOtur('otur'), () => kalkOtur('otur2'), azalt, sozlesme7, yolV8, duraklarV85, kutuDiz85, robotV85];
+    const senaryo = [() => inisMasa('merdiven'), () => inisMasa('ip'), kenarDonme, iptal, () => kalkOtur('otur'), () => kalkOtur('otur2'), azalt, sozlesme7, yolV8, duraklarV85, kutuDiz85, robotV85, faz1bOzellikler, otonomProgram];
     for (const f of senaryo) {
       try { await f(); } catch (e) { kontrol('beklenmeyen hata', false, e?.stack ?? String(e)); }
     }
@@ -601,7 +803,7 @@ async function calistir() {
     Object.assign(console, eski);
     anahtarlar.forEach((a, i) => (sakli[i] === null ? localStorage.removeItem(a) : localStorage.setItem(a, sakli[i])));
   }
-  const o = { gecti: sonuc.filter((r) => r.gecti).length, kaldi: sonuc.filter((r) => !r.gecti).length, sn: +((performance.now() - t0) / 1000).toFixed(1), sonuc };
+  const o = { gecti: sonuc.filter((r) => r.gecti).length, kaldi: sonuc.filter((r) => !r.gecti).length, sn: +((performance.now() - t0) / 1000).toFixed(1), sonuc, otonom: otonomSonuc };
   goster(o);
   window.sonuc = o;
   if (new URLSearchParams(location.search).has('bildir')) await fetch('/sonuc', { method: 'POST', body: JSON.stringify(o) }).catch(() => {});

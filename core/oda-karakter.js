@@ -13,7 +13,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OLCU } from './oda-olcu.js';
-import { A, ZONES } from './oda-yerler.js';
+import { A, ZONES, BIGGIE_DURAK } from './oda-yerler.js';
+import { ENGEL as PORT_ENGEL, OYUN_RAFI_UST, PORT as PORT_OLCU } from './oda-portfolyo.js';
+import { armutEzici } from './oda-armut.js';
+import { bustTutusu } from './oda-ik.js';
 
 const DOSYA = new URL('../assets/oda/karakter.glb', import.meta.url);
 const DRACO = 'https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/libs/draco/gltf/';
@@ -77,6 +80,20 @@ export const AYAR = {
   ucusTepe: 520,         // mm: yayın en yüksek noktası, iki ucun yükseğinin üstünde
   kapakAci: -1.75,       // rad: buzdolabı kapağı bu kadar açılır (menteşe z ekseni)
   durakSure: 2.4,        // sn: duraktaki klip yoksa (yer tutucu 'dur') o kadar bekler
+  // ---- Kendi programı (Faz 1: rastgele ve kullanıcıdan bağımsız) ----
+  masaMin: 30,             // sn (gerçek zaman): masada en az kalma süresi
+  masaMax: 60,             // sn (gerçek zaman): masada en çok kalma süresi
+  yanMax: 30,              // sn (gerçek zaman): her yan eylemin üst sınırı (yürüme süresi hariç)
+  masayaDonOlasilik: 0.6,  // yan eylemden sonra masaya dönme olasılığı (kalanı başka bir yan eyleme geçiş)
+  yanEylemler: [
+    { id: 'armut',     agirlik: 3, sure: [14, 26] }, // pofuduk armuda yatma (TV izleme eller ensede / uyuklama)
+    { id: 'kitaplik',  agirlik: 3, sure: [12, 22] }, // kitaplıktan büst alıp inceleme / kitap alma / eğilip bakma
+    { id: 'oyun_rafi', agirlik: 3, sure: [16, 26] }, // kutu oyunları rafından kutu alıp çevirip yerine koyma
+    { id: 'buzdolabi', agirlik: 2, sure: [10, 24] }, // buzdolabı açma, elma varsa yeme ve çöpe atma (buzdolabi_ac/bos, elma_isir_1..4, elma_firlat)
+    { id: 'dans',      agirlik: 2, sure: [5, 12]  }, // odanın ortasında rastgele dans (4 dans_* klibi, tekrarsız)
+    { id: 'muzik',     agirlik: 2, sure: [10, 22] }, // koltukla kenara kayıp müzik dinleme (muzik)
+    { id: 'yaslan',    agirlik: 1, sure: [8, 15]  }, // buzdolabı yanına yaslanıp dinlenme (yaslan)
+  ],
 };
 // Sunumda karakterin beklediği yer: eşikten içeri bir adım, odanın ortası, yüzü kameraya
 const SUNUM_BEKLE = { x: 520, y: 760, psi: -0.25 };
@@ -461,10 +478,20 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   const kafa = adla(M.kafa, /head$|kafa$/i);
   const gogus = adla(null, /chest$|spine2$|g[oö]ğ[uü]s$/i) ?? kafa;
 
-  // Klipler
+  // Klipler (GLB'de meta'sı eksik dans_* kliplerini de Blender çalıştırmadan klip adlarından kaydeder)
   const mixer = new THREE.AnimationMixer(model);
   const akt = new Map(); // ad → { act, clip, oynadi, ofz }
-  for (const clip of g.animations) akt.set(clip.name, { act: mixer.clipAction(clip), clip, oynadi: false, ofz: undefined });
+  const dansKlipler = [];
+  for (const clip of g.animations) {
+    akt.set(clip.name, { act: mixer.clipAction(clip), clip, oynadi: false, ofz: undefined });
+    const km = (M.klip[clip.name] ??= {});
+    if (km.sure === undefined) km.sure = +clip.duration.toFixed(3);
+    if (/^dans_/.test(clip.name)) {
+      km.tekrar ??= false;
+      km.kaynak ??= 'glb_ad';
+      if (!dansKlipler.includes(clip.name)) dansKlipler.push(clip.name);
+    }
+  }
   const var_ = (ad) => akt.has(ad);
   // Oturma klibi ziyaret başına rastgele: Koltuğa Oturma (otur) ya da Oturmaya Geçiş (otur2), dosyada hangisi varsa
   const oturAd = tekrarsiz('otur', ['otur', 'otur2'].filter(var_)) ?? 'otur';
@@ -499,9 +526,13 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   // ---- durum ----
   const ben = { x: 0, y: 0, psi: 0, yer: 'ust', arac: null, inis: null, dansBorcu: true, gorunur: false };
   const koltuk = { obj: null, sirt: null, sirtKatli: -Math.PI / 2, ust: null, ust0: 0, katlama: 0, x: CHAIR.x, y: CHAIR.y, rz: CHAIR.rz, bagli: false, minder: [], minderTaban: 0, minderBoy: 0 };
-  let story = null, sahne = null, saat = 0, nesil = 0, kilit = Promise.resolve(), simdiki = null;
+  let parcalarFn = null, mesgulFn = null, armutObj = null;
+  let armutEz = null, armutU = 0, armutBekle = false, armutZorlaVal = null;
+  let otonomBust = null, otonomKutu = null, bustIkTutus = null;
+  let story = null, sahne = null, saat = 0, gercekSaat = 0, nesil = 0, kilit = Promise.resolve(), simdiki = null;
   let bakis = null; // null | 'kamera' | 'urun': kafa o yana döner
-  let tepkiler = [], sonTepki = -99, uzerinde = false;
+  let sonYanEylem = null, aktifProgram = null, masaZorlaBitir = false;
+  const programGunluk = [], yanEylemKuyruk = [];
   const kareler = new Set();
   // Sunum olayları (core/oda-sunum.js dinler): dans-basla, dans-bitti, bekliyor, vardi, eylem-bitti, elma-al,
   // buzdolabi-bos, isirik, elma-bitti, kobe, isabet, oturdu
@@ -784,6 +815,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   // Giriş donBekle sonra (dönük değilken), dönükken başka ürüne geçiş hemen, çıkış donBirak sonra
   const donus = { a: 0, v: 0, zone: null, t0: 0, hedef: 0, son: -9, odak: null, zorla: null };
   function donusHedefi() {
+    if (sunum.aktif) return (donus.hedef = 0);
     if (story && story.focusedId !== donus.odak) { donus.odak = story.focusedId; fare.zone = null; } // imleç bayat kalmasın
     if (donus.zorla !== null && ben.yer === 'koltuk') return (donus.hedef = donus.zorla); // v8.3: oturarak atış
     const z = donAcisi(fare.zone) !== undefined ? fare.zone : null;
@@ -816,7 +848,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   }
   // Dans başlarken ve bitince olay yayılır (sunumun yazıları dansın üstünde); dans yoksa ya da yarıda kesilirse de biter
   async function dansEt(d) {
-    const varolan = DANSLAR.filter(var_);
+    const varolan = (dansKlipler.length ? dansKlipler : DANSLAR).filter(var_);
     ben.dansBorcu = false;
     olay('dans-basla', { klip: varolan.length ? 'dans' : null });
     if (!varolan.length) { olay('dans-bitti', { tamam: true }); return true; }
@@ -839,7 +871,11 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     const bitti = () => a.act.time >= a.clip.duration - 1e-3;
     let p = null;
     const ck = CIKIS_KLIP[ad];
-    if (ck && var_(ck)) p = oynat(ck, { solma: 0.25, tekrar: false });
+    if (ck && var_(ck)) {
+      const f = a.act.time * fps + 1, otur = typeof m.oturdu === 'number' ? m.oturdu : 0;
+      if (ad === 'armut_yat' && otur && f < otur * 0.6) return;
+      p = oynat(ck, { solma: ad === 'armut_yat' && !bitti() ? 0.45 : 0.25, tekrar: false });
+    }
     else if ((ad === 'diz_kalk' || ad === 'armut_kalk') && !bitti()) p = kare(() => (simdiki !== a || bitti() ? 'tamam' : null));
     else if (Array.isArray(m.cikis) && !m.tekrar && !bitti()) {
       const f = a.act.time * fps + 1, c0 = m.cikis[0];
@@ -860,13 +896,13 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     await eylemKapat();
     if (ben.yer === 'ust' || ben.yer === 'merdiven') { if (!(await in_(d))) return false; }
     if (ben.yer === 'koltuk') {
-      if (yeniOturus) { await masaKalk(); if (sunum.aktif) ben.yeniKalkti = true; return d(); }
+      if (yeniOturus) { await masaKalk(); ben.yeniKalkti = true; return d(); }
       if (!(await kaydir(oturuYer(), d))) return false;
       kalktiOlayi();
       await kilitli('kalk', { solma: 0.3 });
       koltuk.bagli = false;
       ben.yer = 'zemin';
-      if (sunum.aktif) ben.yeniKalkti = true;
+      ben.yeniKalkti = true;
     }
     return d();
   }
@@ -981,18 +1017,11 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
         if (!(await bekle(AYAR.dansBekle[0], d))) return;
         if (!(await dansEt(d))) return;
       }
-      // Rehberli sunum: masaya değil odanın ortasına gelir, bekler (tıklanan durağa durakaGit götürür)
-      if (sunum.aktif) {
-        if (!(await yuru(SUNUM_BEKLE, d))) return;
-        olay('bekliyor');
-        await bosta(d);
-        return;
-      }
       if (!(await koltugaOtur(d))) return;
     }
     if (ben.yer === 'koltuk') {
       if (!(await kaydir(YER.masa, d))) return;
-      await masaDongusu(d);
+      await programDongusu(d);
     }
   }
   // Yerden sandalyeye: katlıysa çekip sırtını açar, oturur (sunumda masa durağı da bunu kullanır)
@@ -1068,6 +1097,26 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
       if (!(await kare(() => (!d() ? 'iptal' : elma.elde && elma.bitti ? 'uyan' : null)))) return;
     }
   }
+  async function kalkisAdimi(hx, d) {
+    if (!ben.yeniKalkti) return true;
+    ben.yeniKalkti = false;
+    // v8.3: masaya paralel (y aynı): sandalye arkasında, adım onun önünden geçmesin
+    const yan = Math.sign(hx - ben.x) || -1, ara = { x: kenet(ben.x + yan * 480, ROOM.x0 + 600, ROOM.x1 - 400), y: ben.y - 25 };
+    const E = engeller(), ic = E.some((e) => (e.k ? kutuUzak(ara, e.k) < AYAR.pay : Math.hypot(ara.x - e.d[0], ara.y - e.d[1]) < e.d[2] + AYAR.pay));
+    if (!ic && serbest(ben, ara, E, AYAR.pay)) return yuru(ara, d, { son: null });
+    return true;
+  }
+  function buzdolabiHedefi() {
+    const D = BIGGIE_DURAK.find((x) => x.id === 'buzdolabi') ?? { id: 'buzdolabi', yer: [1220, 300], yon: 90, klip: 'buzdolabi_ac', yedek: 'buzdolabi_bos', durus: { meta: 'durus_mm', pay: 190 } };
+    const psi = fark(0, ((D.yon ?? 0) * Math.PI) / 180);
+    let hx = D.yer[0], hy = D.yer[1];
+    const mm = M.klip[klipAd(elma.kalan > 0 ? D.klip ?? 'buzdolabi_ac' : D.yedek ?? 'buzdolabi_bos')]?.mentese;
+    if (Array.isArray(mm) && kapakBul()) {
+      const h = kapakObj.getWorldPosition(new THREE.Vector3()), [fx, fy] = yon(psi), lx = -fy, ly = fx, v = buzDurus(D, mm);
+      hx = h.x - (v[0] * lx - v[1] * fx); hy = h.y - (v[0] * ly - v[1] * fy);
+    }
+    return { D, x: hx, y: hy, psi };
+  }
   // D: { id, yer: [x, y] mm, yon: derece (ψ: 0 kameraya, 90 sağa, 180 masaya), klip, sure }
   async function durakGorevi(D, d) {
     // v6: masa durağı (bilgisayar): sandalyeye oturur, masaya kayar, yazar ('oturdu': sunum monitörü açar). Sonraki
@@ -1099,15 +1148,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     }
     // v8.1 (kullanıcı: kitaplığa giderken masanın ve sandalyenin içinden geçiyordu): masadan yeni kalktıysa önce masaya
     // paralel, hedefin tarafına bir adım (çekilmiş sandalye arkasında, yol bulma onun dairesinin içinden başlıyordu)
-    if (ben.yeniKalkti) {
-      ben.yeniKalkti = false;
-      // v8.3: masaya paralel (y aynı): sandalye arkasında (AYAR.koltukBirak), adım onun önünden geçmesin
-      const yan = Math.sign(hx - ben.x) || -1, ara = { x: kenet(ben.x + yan * 480, ROOM.x0 + 600, ROOM.x1 - 400), y: ben.y - 25 };
-      // v8.3: adım yürüyüşün payıyla serbest değilse (sandalye o yanda) yapılmaz: yol bulma adımı sandalyenin
-      // arkasından dolaştırıp onun içinden geri getiriyordu
-      const E = engeller(), ic = E.some((e) => (e.k ? kutuUzak(ara, e.k) < AYAR.pay : Math.hypot(ara.x - e.d[0], ara.y - e.d[1]) < e.d[2] + AYAR.pay));
-      if (!ic && serbest(ben, ara, E, AYAR.pay)) { if (!(await yuru(ara, d, { son: null }))) return; } // adımın ucu engelde değil (serbest uçta payı küçültür)
-    }
+    if (!(await kalkisAdimi(hx, d))) return;
     if (!(await yuru({ x: hx, y: hy, psi }, d, { son: null }))) return;
     olay('vardi', { id: D.id });
     const ok = D.id === 'buzdolabi' ? await buzdolabiGorevi(D, d) : D.dizi ? await diziOyna(D.dizi, d) : await eylem(D.klip, d, { sure: D.sure ?? AYAR.durakSure });
@@ -1137,10 +1178,10 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     tutan = S;
     const dongu = () => (S.klip && var_(S.klip) ? oynat(S.klip, { tekrar: true, solma: 0.3 }) : Promise.resolve(true));
     await dongu();
-    // bolum: [kare, kare] o anki klibin bu bölümü döngüde (ör. tv_armut dongu; v7 klipleri gelmeden armutta bekleme)
+    // bolum: [kare, kare] o anki klibin bu bölümü döngüde (armutta eller ensede TV izleme pozu dahil)
     if (Array.isArray(T.bolum) && simdiki) {
       const a = simdiki, t0 = kare2sn(T.bolum[0]), t1 = kare2sn(T.bolum[1]);
-      kare(() => { if (tutan !== S || simdiki !== a || S.serbest) return 'tamam'; if (a.act.time >= t1) a.act.time = t0 + ((a.act.time - t0) % Math.max(1e-3, t1 - t0)); return null; }); // v8: kalanla (bölüm kısa olunca taşma birikmesin)
+      kare(() => { if (tutan !== S || simdiki !== a || S.serbest) return 'tamam'; if (a.act.time >= t1) a.act.time = t0 + ((a.act.time - t0) % Math.max(1e-3, t1 - t0)); return null; });
     }
     olay('tutuyor', { klip: S.klip, var: !!(S.klip && var_(S.klip)) });
     let sonuc = 'iptal';
@@ -1346,7 +1387,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
       g = elmaYap();
       if (elKemik) { elKemik.add(g); g.position.copy(elYerel(EY.elma?.el_yerel)); } else { g.scale.setScalar(1000); g.position.set(0, -250, 950); yer.add(g); }
     }
-    Object.assign(elma, { elde: g, isirik: 0, t: 0, bitti: false, atiliyor: false, k: 1, gor: 0, bekle: AYAR.ilkIsirik, isiriyor: null, isirdi: false });
+    Object.assign(elma, { elde: g, isirik: 0, t: 0, bitti: false, atiliyor: false, k: 1, gor: 0, bekle: elma.hizli ? 0.8 * AYAR.tempo : AYAR.ilkIsirik, isiriyor: null, isirdi: false });
     if (elmaKatman) { elmaKatman.act.reset().setEffectiveWeight(0).play(); elmaKatman.act.timeScale = 0; elmaKatman.kare = 1; }
     elma.kalan--;
     olay('elma-al', { kalan: elma.kalan });
@@ -1438,7 +1479,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
         if (!elma.isirdi) { elma.isirdi = true; elma.isirik++; olay('isirik', { n: elma.isirik }); } // yarıda kesildiyse de sayılır
         elma.isiriyor = null;
         elma.k++;
-        elma.bekle = Math.max(1, AYAR.isirikAra - klipSure('elma_isir_1', 3));
+        elma.bekle = elma.hizli ? 0.8 * AYAR.tempo : Math.max(1, AYAR.isirikAra - klipSure('elma_isir_1', 3));
         if (elma.isirik >= AYAR.isirik) { elma.bitti = true; olay('elma-bitti'); }
         tut();
       }
@@ -1464,7 +1505,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     if (yeniElma) { elmaPlani(dt); return; }
     if (!elma.elde || elma.bitti || elma.atiliyor || reduce) return;
     // Isırıklar klibin karelerinde (isirik); hız isirikAra'dan (klipte iki ısırık arası 60 kare = 2 sn)
-    const aralik = (isirikKare[1] ?? 80) - (isirikKare[0] ?? 20) || 60, hiz = aralik / fps / AYAR.isirikAra;
+    const aralik = (isirikKare[1] ?? 80) - (isirikKare[0] ?? 20) || 60, hiz = aralik / fps / (elma.hizli ? 3 : AYAR.isirikAra);
     const f0 = elmaKatman ? elmaKatman.kare : 1 + elma.t * fps;
     const f1 = f0 + dt * fps * hiz;
     if (elmaKatman) { elmaKatman.kare = f1; elmaKatman.act.time = Math.min((f1 - 1) / fps, elmaKatman.act.getClip().duration); }
@@ -1480,7 +1521,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   }
   // Çöp kutusunun ağzı: sunum verdiyse (sahnenin çöp kovası, userData.agiz) o; sahnede 'cop' adlı nesne varsa onun
   // üstü; yoksa geçici nokta
-  let ekEngel = [], copFn = null;
+  let ekEngel = PORT_ENGEL.filter((e) => e.k || e.d), copFn = null;
   function copNoktasi() {
     const v = copFn?.();
     if (v) return v;
@@ -1606,47 +1647,63 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     return d();
   }
 
-  // Masa başı: yazar; ara ara emote; tepki; kadrajı kaplıyorsa kenara çekilir. Hareket azaltmada başlamaz (masayaKoy,
+  // Masa başı: yazar; ara ara emote; kadrajı kaplıyorsa kenara çekilir. Hareket azaltmada başlamaz (masayaKoy,
   // odayaGel): karakter masada hareketsiz oturur
+  const klipReal = (ad, yedek = 3) => (var_(ad) ? akt.get(ad).clip.duration : yedek) / AYAR.tempo;
+  const kaydaEkle = (kayit, ad) => { if (kayit && ad && kayit.klipler.at(-1) !== ad) kayit.klipler.push(ad); };
   let sonEmote = null; // masada art arda aynı emote gelmesin
-  async function masaDongusu(d) {
+  async function masaDongusu(d, { sureSn = null, kayit = null } = {}) {
     await oynat('yaz', { solma: 0.5 });
+    kaydaEkle(kayit, 'yaz');
     olay('oturdu');
+    const masaBitis = sureSn !== null ? gercekSaat + sureSn : Infinity;
+    const sureDoldu = () => (sureSn !== null && (masaZorlaBitir || gercekSaat >= masaBitis));
     let sonraki = saat + rastgele(AYAR.bosta);
-    // Emote ve tepki kenar gereğinde yarıda kesilir (yoksa tıklayınca karakter 10 sn'yi aşan klibi bitirmeden kaçmıyordu)
-    const dk = () => d() && !kenarGerek();
+    // Emote kenar gereğinde veya masa süresi dolduğunda yarıda kesilir
+    const dk = () => d() && !kenarGerek() && !sureDoldu();
     while (d()) {
+      if (sureDoldu()) { masaZorlaBitir = false; return true; }
       if (kenarGerek()) {
-        if (!(await kenaraCekil(d))) return;
+        if (!(await kenaraCekil(d))) return false;
+        if (sureDoldu()) { masaZorlaBitir = false; return true; }
         await oynat('yaz', { solma: 0.5 });
+        kaydaEkle(kayit, 'yaz');
         sonraki = saat + rastgele(AYAR.bosta);
         continue;
       }
       if (donuk()) { // fare gizli üründe: koltukla dönerken yazmayı bırakır, fare gidince yazmaya döner
         await oynat('bekle', { tekrar: true, solma: 0.35 });
-        if (!(await kare(() => (!d() || kenarGerek() || !donuk() ? 'uyan' : null))) || !d()) return;
-        if (!kenarGerek()) await oynat('yaz', { solma: 0.4 });
+        kaydaEkle(kayit, 'bekle');
+        if (!(await kare(() => (!d() || kenarGerek() || !donuk() || sureDoldu() ? 'uyan' : null))) || !d()) return false;
+        if (sureDoldu()) { masaZorlaBitir = false; return true; }
+        if (!kenarGerek()) { await oynat('yaz', { solma: 0.4 }); kaydaEkle(kayit, 'yaz'); }
         sonraki = Math.max(sonraki, saat + 3);
         continue;
       }
-      const tp = tepkiler.shift();
-      if (tp) { if (!(await dizi([tp], dk))) { if (!d()) return; continue; } await oynat('yaz', { solma: 0.5 }); sonraki = saat + rastgele(AYAR.bosta); continue; }
-      if (saat >= sonraki) {
+      if (saat >= sonraki && masaBitis - gercekSaat > 2.5) {
         // Ağırlıklı rastgele emote; bir önceki emote art arda gelmez
         const havuz = EMOTE.length > 1 ? EMOTE.filter(([, s]) => s !== sonEmote) : EMOTE;
         const top = havuz.reduce((s, [w]) => s + w, 0);
         let r = Math.random() * top, sec = havuz[0][1];
         for (const [w, s] of havuz) { if ((r -= w) < 0) { sec = s; break; } }
         sonEmote = sec;
-        if (!(await dizi(sec, dk))) { if (!d()) return; continue; }
+        for (const x of sec) kaydaEkle(kayit, Array.isArray(x) ? x[0] : x);
+        if (!(await dizi(sec, dk))) {
+          if (!d()) return false;
+          if (sureDoldu()) { masaZorlaBitir = false; return true; }
+          continue;
+        }
         const sonAd = [sec[sec.length - 1]].flat()[0];
         await oynat('yaz', { solma: sonAd === 'fare' ? fareSolma() : 0.5 });
+        kaydaEkle(kayit, 'yaz');
         sonraki = saat + rastgele(AYAR.bosta);
         continue;
       }
-      const r = await kare(() => (!d() || kenarGerek() || tepkiler.length || saat >= sonraki || donuk() ? 'uyan' : null));
-      if (!r) return;
+      if (saat >= sonraki) sonraki = saat + 5;
+      const r = await kare(() => (!d() || kenarGerek() || sureDoldu() || saat >= sonraki || donuk() ? 'uyan' : null));
+      if (!r) return false;
     }
+    return false;
   }
   // v8.5 (Blender fare klibi: avuç 12. karede farede): yaz ↔ fare harmanı meta fare.giris_solma_sn (yoksa 0,15 sn); 0,45 sn
   // harmanda el havada süzülüyor gibi okunuyordu
@@ -1664,18 +1721,699 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     if (!(await kaydir(YER.kenar, d, { hiz: AYAR.kenarHiz }))) return false;
     await oynat(kk, { tekrar: true, solma: 0.5 });
     bakis = 'urun';
-    let bos = 0, beklemede = true;
+    let bos = 0;
     const r = await kare((dt) => {
       if (!d()) return 'iptal';
-      const tp = tepkiler.shift();
-      if (tp) { oynat(tp, { solma: 0.4, tekrar: false }).then(() => beklemede && d() && oynat(kk, { tekrar: true, solma: 0.5 })); }
       bos = kenarGerek() ? 0 : bos + dt;
       return bos > AYAR.kenarBekle ? 'tamam' : null;
     });
-    beklemede = false;
     bakis = null;
     if (r !== 'tamam') return false;
     return kaydir(YER.masa, d);
+  }
+
+  // ---- Armut ezilmesi (her modda etkin; ?karakter=masa ve ?sunum=0 dahil), otonom büst / kutu sürücüleri ----
+  const bekl = (sn) => bekle(sn, () => true);
+  function kokKay(dx, dy, sure = 0.3) {
+    const x0 = ben.x, y0 = ben.y, n = nesil;
+    let t = 0;
+    return kare((dt) => { if (n !== nesil) return 'iptal'; t = Math.min(1, t + dt / Math.max(0.01, sure)); const u = yumusak(t); ben.x = x0 + dx * u; ben.y = y0 + dy * u; return t >= 1 ? 'tamam' : null; }).then((r) => r === 'tamam');
+  }
+  const ARMUT_KLIP = new Set(['armut_yat', 'armut_uyukla', 'armut_kalk']);
+  const Rz = (a) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a);
+  function egriDeger(e, f) {
+    if (!Array.isArray(e) || !e.length) return 0;
+    if (f <= e[0][0]) return e[0][1];
+    for (let i = 1; i < e.length; i++) if (f <= e[i][0]) { const [a, va] = e[i - 1], [b, vb] = e[i]; return va + ((vb - va) * (f - a)) / Math.max(1e-6, b - a); }
+    return e[e.length - 1][1];
+  }
+  function yolNokta3(yol, f) {
+    if (!Array.isArray(yol) || !yol.length) return null;
+    let i = 0;
+    while (i < yol.length - 1 && yol[i + 1][0] <= f) i++;
+    const [f0, a] = yol[i], [f1, b] = yol[Math.min(i + 1, yol.length - 1)], u = f1 > f0 ? kenet((f - f0) / (f1 - f0), 0, 1) : 0;
+    return a.map((x, k) => x + (b[k] - x) * u);
+  }
+  const armutBul = () => armutObj ?? story?.api?.portfolyo?.armut ?? sahne?.getObjectByName?.('armut') ?? null;
+  function armutKaresi(realDt) {
+    const a = armutBul();
+    if (!a) return;
+    let egri = armutZorlaVal;
+    if (egri === null && simdiki && ARMUT_KLIP.has(simdiki.clip.name)) {
+      const f = simdiki.act.time * fps + 1, curve = M.klip[simdiki.clip.name]?.armut?.ezilme_egrisi;
+      egri = Array.isArray(curve) && curve.length ? egriDeger(curve, f) : simdiki.clip.name === 'armut_uyukla' ? 1 : null;
+    }
+    if (!armutEz) {
+      if (egri === null && armutBekle) return;
+      if (egri === null) {
+        armutBekle = true;
+        (globalThis.requestIdleCallback ?? ((fn) => setTimeout(fn, 150)))(() => {
+          const cur = armutBul();
+          if (cur && !armutEz) armutEz = armutEzici(cur, M.klip.armut_yat?.armut?.gomulu ?? null);
+        }, { timeout: 2000 });
+        return;
+      }
+      armutEz = armutEzici(a, M.klip.armut_yat?.armut?.gomulu ?? null);
+      if (!armutEz) return;
+    }
+    if (egri !== null) armutU = egri;
+    else { armutU += (0 - armutU) * (1 - Math.exp(-Math.max(0.001, realDt) * 2)); if (armutU < 0.002) armutU = 0; }
+    armutEz.ayarla(armutU);
+  }
+  const RAF_GOZ_Z = [700, 1080, 1460, 1840, 2325], RAF_T_MM = 25, bustBox = new THREE.Box3(), bustV = new THREE.Vector3();
+  const bv2 = new THREE.Vector3(), bv3 = new THREE.Vector3(), bq1 = new THREE.Quaternion(), bq2 = new THREE.Quaternion();
+  function rafKilavuzu(B) {
+    if (!B.obj) return;
+    const onX = -1705;
+    bustBox.setFromObject(B.obj);
+    if (bustBox.min.x >= onX - 1) return;
+    const i = RAF_GOZ_Z.findIndex((z) => Math.abs(z + RAF_T_MM - B.tabanZ) < 30);
+    if (i < 0) return;
+    const alt = RAF_GOZ_Z[i] + RAF_T_MM + 2, ustL = (RAF_GOZ_Z[i + 1] ?? 9e9) - 2;
+    const dz = Math.max(0, alt - bustBox.min.z) + Math.min(0, ustL - bustBox.max.z);
+    if (Math.abs(dz) < 0.01) return;
+    const w = B.obj.getWorldPosition(bustV);
+    w.z += dz;
+    B.obj.position.copy(B.obj.parent.worldToLocal(w));
+    B.obj.updateMatrixWorld(true);
+  }
+  function bustKaresi(dt) {
+    const B = otonomBust;
+    if (!B || !B.obj || !B.tutuluyor) return;
+    const kz = simdiki ? { ad: simdiki.clip.name, kare: simdiki.act.time * fps + 1, agirlik: simdiki.act.getEffectiveWeight() } : null;
+    const m = kz ? M.klip[kz.ad] : null;
+    let kip = 'soket', f = 0;
+    if (kz && (kz.ad === B.klip || kz.ad === B.birak) && kz.agirlik > 0.5) { kip = 'yol'; f = kz.kare; }
+    if (kz?.ad === B.klip && f < (m?.al ?? 26)) kip = 'raf';
+    if (kip === 'raf') return;
+    const sk = M.klip.bust_tut?.bust ?? {}, el = model.getObjectByName('elR') ?? elKemik;
+    yer.updateMatrixWorld(true);
+    const ey = sk.el_yerel ?? [0, 0, 0], eq = sk.el_yerel_q ?? [0, 0, 0, 1];
+    const qs = el ? bq1.set(eq[0], eq[1], eq[2], eq[3]).premultiply(el.getWorldQuaternion(bq2)) : null;
+    let p = null, q = null;
+    if (kip === 'soket') {
+      if (el) {
+        q = qs;
+        p = el.localToWorld(bv3.set(ey[0] / 1000, ey[1] / 1000, ey[2] / 1000));
+      } else {
+        const w = yerelDunya([0, -280, 950]);
+        p = bv3.set(w[0], w[1], w[2]);
+        q = Rz(ben.psi + ((sk.yaw_derece ?? 50) * Math.PI) / 180).premultiply(B.q0w);
+      }
+    } else if (kip === 'yol') {
+      const n = yolNokta3(m?.bust?.yol, f);
+      if (n) { const w = yerelDunya(n); p = bv3.set(w[0], w[1], n[2]); }
+      if (!qs) q = B.q0w;
+      else if (kz.ad === B.klip) {
+        const on = new THREE.Vector3(0, -1, 0).applyQuaternion(qs).setZ(0);
+        const dik = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.atan2(-on.x, on.y) + Math.PI);
+        q = B.q0w.clone().slerp(dik, THREE.MathUtils.clamp((f - (m?.al ?? 26)) / 6, 0, 1)).slerp(qs, THREE.MathUtils.clamp((f - 45) / 8, 0, 1));
+      } else {
+        const t0 = m?.tek_el ?? 31, t1 = Math.min(m?.koy ?? 57, 45);
+        q = qs.clone().slerp(B.q0w, THREE.MathUtils.clamp((f - t0) / Math.max(1, t1 - t0), 0, 1));
+      }
+    }
+    if (!p) return;
+    B.itme ??= new THREE.Vector3();
+    const hedef = p.clone().add(new THREE.Vector3(B.itme.x, B.itme.y, B.yari).applyQuaternion(q));
+    if (B.kip !== kip) { B.kip = kip; B.gec = 0; B.p0 = B.obj.position.clone(); B.q0 = B.obj.quaternion.clone(); }
+    B.gec = Math.min(1, B.gec + dt / (reduce ? 0.01 : 0.25));
+    const u = B.gec * B.gec * (3 - 2 * B.gec);
+    B.obj.position.lerpVectors(B.p0, hedef, u);
+    B.obj.quaternion.slerpQuaternions(B.q0, q, u);
+    B.obj.updateMatrixWorld(true);
+    if (kip === 'yol') rafKilavuzu(B);
+    B.w = kip === 'soket' ? u : 0;
+    if (kip === 'soket' && el) {
+      bustIkTutus ??= bustTutusu({ getObjectByName: (ad) => model.getObjectByName(ad) ?? null, traverse: (fn) => yer.traverse(fn), updateMatrixWorld: () => yer.updateMatrixWorld(true) });
+      if (bustIkTutus?.tamam) {
+        if (!B.ikBasladi) { bustIkTutus.sifirla(); B.ikBasladi = true; }
+        bustIkTutus.parmak(B.obj, u);
+        B.sayac = (B.sayac ?? 0) + 1;
+        if (u > 0.98 && !(B.sayac % (B.temiz ? 30 : 8)) && B.itme.length() < 30) {
+          const ic = (bustIkTutus.icindeAd?.()?.[0] ?? []).flat();
+          B.temiz = !ic.length;
+          if (ic.length) B.itme.add(ic.reduce((t, [, x, y]) => t.add(new THREE.Vector3(x, y, 0)), new THREE.Vector3()).normalize().multiplyScalar(-4));
+        }
+      }
+    }
+  }
+  const BUST_GERI = 160, BUST_DON_PAY = 22, BUST_BIRAK_KAY = 46;
+  const bustKlibiSec = (z, tur) => ['alt', 'orta'].map((k) => `bust_${tur}_${k}`).filter(var_)
+    .sort((a, b) => Math.abs((M.klip[a]?.raf_mm ?? 0) - z) - Math.abs((M.klip[b]?.raf_mm ?? 0) - z))[0] ?? null;
+  function kutuGozYBul(m) {
+    const y = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()).y, R = PORT_OLCU?.oyunRafi ?? { y: -250, en: 1125 };
+    let en = y, enD = Infinity;
+    for (let i = 0; i < 3; i++) { const xc = -R.en / 2 + 38 + i * (339 + 16) + 339 / 2, gy = -xc + R.y; if (Math.abs(gy - y) < enD) { enD = Math.abs(gy - y); en = gy; } }
+    return en;
+  }
+  function kutuYariBoy(m, q) {
+    const q0 = m.quaternion.clone(); m.quaternion.copy(q); m.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(m), y = b.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const alt = m.getWorldPosition(new THREE.Vector3()).z - b.min.z;
+    m.quaternion.copy(q0); m.updateMatrixWorld(true);
+    return { y, alt };
+  }
+  function kutuYolSur(m, noktalar, q, sn, durdur) {
+    const yol = [m.position.clone(), ...noktalar.map((p) => p.clone())], q0 = m.quaternion.clone();
+    const uz = []; let top = 0;
+    for (let i = 1; i < yol.length; i++) { top += yol[i].distanceTo(yol[i - 1]); uz.push(top); }
+    let t = 0;
+    const T = reduce ? 0.01 : Math.max(0.05, sn);
+    return kare((dt) => {
+      if (durdur()) return 'iptal';
+      t += dt;
+      const u = yumusak(Math.min(1, t / T)), s = u * top;
+      let i = 0; while (i < uz.length - 1 && uz[i] < s) i++;
+      const a = i ? uz[i - 1] : 0, k = (s - a) / Math.max(1e-6, uz[i] - a);
+      m.position.lerpVectors(yol[i], yol[i + 1], Math.min(1, Math.max(0, k)));
+      m.quaternion.slerpQuaternions(q0, q, u);
+      return t >= T ? 'tamam' : null;
+    });
+  }
+  async function kutuAdimSur(m, adimlar, sn, durdur) {
+    for (const [n, q, k] of adimlar) {
+      if (durdur()) return false;
+      const ok = await kutuYolSur(m, n, q, sn * k, durdur);
+      if (ok !== 'tamam' || durdur()) return false;
+    }
+    return true;
+  }
+  async function kutuRafUstuneSur(K, sn, durdur) {
+    const m = K.m, p = K.P.yuva.p, h = K.hedefP, qy = K.P.yuva.q, U = OYUN_RAFI_UST ?? 420;
+    const yr = kutuYariBoy(m, qy).y, onde = K.onX - 9 - yr.x, zKalk = U + 25 + yr.z, zDon = U + 10 + K.donYari;
+    const adim = [
+      [[new THREE.Vector3(p.x, p.y, p.z + 2), new THREE.Vector3(onde, p.y, p.z + 2)], qy, 0.22],
+      [[new THREE.Vector3(onde, p.y, zKalk)], qy, 0.18],
+      [[new THREE.Vector3(h.x, h.y, zKalk)], qy, 0.18],
+      [[new THREE.Vector3(h.x, h.y, zDon)], qy, 0.1],
+      [[new THREE.Vector3(h.x, h.y, zDon)], K.hedefQ, 0.17],
+      [[new THREE.Vector3(h.x, h.y, h.z + 20), h], K.hedefQ, 0.15],
+    ];
+    return kutuAdimSur(m, adim, sn, durdur);
+  }
+  async function kutuRafaKoySur(K, sn, durdur) {
+    const m = K.m, p = K.P.yuva.p, qy = K.P.yuva.q, U = OYUN_RAFI_UST ?? 420;
+    const cur = m.position.clone(), qs = m.quaternion.clone();
+    const yr = kutuYariBoy(m, qy).y, onde = K.onX - 9 - yr.x, zKalk = U + 25 + yr.z, zDon = U + 10 + K.donYari;
+    const adim = [];
+    if (cur.z > U - 20) {
+      adim.push([[new THREE.Vector3(cur.x, cur.y, Math.max(cur.z, zDon))], qs, 0.2],
+        [[new THREE.Vector3(cur.x, cur.y, Math.max(cur.z, zDon))], qy, 0.2],
+        [[new THREE.Vector3(onde, p.y, zKalk)], qy, 0.2]);
+    } else adim.push([[new THREE.Vector3(onde, p.y, Math.max(cur.z, p.z + 2))], qy, 0.3]);
+    adim.push([[new THREE.Vector3(onde, p.y, p.z + 2)], qy, 0.15],
+      [[new THREE.Vector3(p.x, p.y, p.z + 2), p], qy, 0.25]);
+    return kutuAdimSur(m, adim, sn, durdur);
+  }
+
+  // ---- Otonom program: masada 30–60 sn çalışma ↔ rastgele yan eylem (≤ 30 sn, art arda tekrarsız) ----
+  const parcalarAl = () => parcalarFn?.() ?? story?.api?.portfolyo?.parcalar?.() ?? null;
+  function yanEylemUygun(id) {
+    if (id === 'armut') return var_('armut_yat') && var_('armut_uyukla') && var_('armut_kalk');
+    if (id === 'kitaplik') return ['bust_al_alt', 'egil_bak', 'kitap_al_alt', 'kitap_al_orta', 'kitap_al_ust'].some(var_);
+    if (id === 'oyun_rafi') return (var_('diz_cok') && var_('diz_bekle') && var_('diz_kalk')) || var_('egil_bak');
+    if (id === 'buzdolabi') return var_('buzdolabi_ac') || var_('buzdolabi_bos');
+    if (id === 'dans') return (dansKlipler.length ? dansKlipler : DANSLAR).some(var_);
+    if (id === 'muzik') return var_('muzik') && !!koltuk.obj;
+    if (id === 'yaslan') return var_('yaslan');
+    return false;
+  }
+  function yanEylemSec() {
+    while (yanEylemKuyruk.length) {
+      const ham = yanEylemKuyruk.shift(), [id, alt] = String(ham).split(':');
+      const q = AYAR.yanEylemler.find((e) => e.id === id);
+      if (q && yanEylemUygun(q.id)) return { ...q, alt: alt ?? null };
+    }
+    const mevcut = AYAR.yanEylemler.filter((e) => e.agirlik > 0 && yanEylemUygun(e.id));
+    if (!mevcut.length) return null;
+    const aday = mevcut.length > 1 ? mevcut.filter((e) => e.id !== sonYanEylem) : mevcut;
+    const top = aday.reduce((s, e) => s + e.agirlik, 0);
+    let r = Math.random() * top;
+    for (const e of aday) if ((r -= e.agirlik) < 0) return e;
+    return aday[0];
+  }
+  async function yanEylemYap(sec, d) {
+    const id = sec.id, alt = sec.alt ?? null;
+    const yurumeBas = gercekSaat;
+    let seciliBust = null, seciliKutu = null, kutuBilgi = null;
+    if (id === 'muzik') {
+      if (ben.yer !== 'koltuk') {
+        if (!(await yereIn(d))) return false;
+        if (!(await koltugaOtur(d))) return false;
+      }
+      if (!(await kaydir(YER.kenar, d))) return false;
+    } else {
+      if (!(await yereIn(d))) return false;
+      let hedef = null;
+      if (id === 'armut') {
+        const psi = fark(0, (95 * Math.PI) / 180);
+        const cv = metaYol(M.klip.armut_yat ?? {}, 'armut.eksen_mm');
+        const [hx, hy] = Array.isArray(cv) ? kokYeri([-1380, -560], cv, psi) : [-855, -514];
+        hedef = { x: hx, y: hy, psi };
+      } else if (id === 'kitaplik') {
+        const bustKlipler = var_('bust_al_alt') && var_('bust_birak_alt') && var_('bust_tut');
+        const tumBust = (parcalarAl()?.eser ?? []).filter((o) => o.userData?.parca?.bust);
+        const serbestBust = tumBust.filter((o) => !mesgulFn?.('bust', o));
+        const bustIstendi = bustKlipler && (alt === 'bust' ? (!tumBust.length || serbestBust.length > 0)
+          : alt === 'kitap' ? false
+          : (serbestBust.length > 0 || (!tumBust.length && Math.random() < 0.7)));
+        if (bustIstendi) {
+          seciliBust = serbestBust.length ? serbestBust[Math.floor(Math.random() * serbestBust.length)] : null;
+          let zB = 725, cX = -1805, cY = 220;
+          if (seciliBust) {
+            const kb = new THREE.Box3().setFromObject(seciliBust);
+            zB = kb.min.z; cX = (kb.min.x + kb.max.x) / 2; cY = (kb.min.y + kb.max.y) / 2;
+          }
+          const alK = bustKlibiSec(zB, 'al') ?? 'bust_al_alt';
+          const rn = M.klip[alK]?.bust?.raf_nokta ?? [-15, -380, zB];
+          hedef = { x: cX - rn[1], y: cY + rn[0], psi: -Math.PI / 2, bustHazir: true, alK, birakK: bustKlibiSec(zB, 'birak') ?? 'bust_birak_alt', cX, cY, zB };
+        } else {
+          hedef = { x: -1425, y: 360, psi: -Math.PI / 2 };
+        }
+      } else if (id === 'oyun_rafi') {
+        const kutuKlipTam = var_('diz_cok') && var_('kutu_al_diz') && var_('diz_bekle') && var_('kutu_cevir_sag') && var_('kutu_cevir_sol') && var_('kutu_rafa_birak') && var_('diz_kalk');
+        const tumKutular = parcalarAl()?.oyun ?? [];
+        const ustMesgul = !!mesgulFn?.('oyun', null);
+        // Alttan çekince üstteki kutular havada kalmasın: yalnız en üst (no >= 3) kutulardan seç
+        const adaylar = ustMesgul ? [] : tumKutular.filter((m) => (m.userData?.parca?.no ?? 0) >= 3 && !mesgulFn?.('oyun', m));
+        const kutuModu = kutuKlipTam && (alt === 'kutu' ? (!tumKutular.length || adaylar.length > 0)
+          : alt === 'bak' ? false
+          : (!ustMesgul && (adaylar.length > 0 || !tumKutular.length)));
+        if (kutuModu) {
+          seciliKutu = adaylar.length ? adaylar[Math.floor(Math.random() * adaylar.length)] : null;
+          const R = PORT_OLCU?.oyunRafi ?? { y: -250, derin: 390 };
+          const onX = 2100 - 15 - R.derin;
+          const km = M.klip.kutu_al_diz?.kutu ?? {};
+          const gy = seciliKutu ? kutuGozYBul(seciliKutu) : R.y;
+          const xK = onX - (km.raf_on_mm ?? 415);
+          kutuBilgi = { xK, gy, onX, km };
+          hedef = { x: xK, y: gy, psi: Math.PI / 2, kutuModu: true };
+        } else {
+          const od = BIGGIE_DURAK.find((x) => x.id === 'oyunlar');
+          hedef = { x: od?.yer?.[0] ?? 1410, y: od?.yer?.[1] ?? 420, psi: fark(0, ((od?.yon ?? 50) * Math.PI) / 180) };
+        }
+      } else if (id === 'buzdolabi') {
+        if (elma.elde) { if (!(await firsat(d, { bekle: true }))) return false; }
+        hedef = buzdolabiHedefi();
+      } else if (id === 'dans') {
+        hedef = { x: 350, y: 500, psi: -0.15 };
+      } else if (id === 'yaslan') {
+        hedef = { x: 1080, y: 880, psi: 0 };
+      }
+      if (!hedef) return true;
+      if (!(await kalkisAdimi(hedef.x, d))) return false;
+      if (!(await yuru(hedef, d, { son: null }))) return false;
+    }
+    if (!d()) return false;
+    const yurumeSn = +(gercekSaat - yurumeBas).toFixed(2);
+    const maxSure = Math.max(2, AYAR.yanMax - 0.15);
+    const bas = gercekSaat, bitis = bas + maxSure;
+    const hedefBitis = bas + Math.min(maxSure, rastgele(sec.sure ?? [8, 20]));
+    const kayit = { tur: 'yan', eylem: id, baslangic: +bas.toFixed(2), yurumeSn, bitis: 0, sure: 0, klipler: [] };
+    aktifProgram = kayit;
+    sonYanEylem = id;
+    olay('program-basla', { tur: 'yan', eylem: id });
+    const da = () => d() && gercekSaat < bitis;
+    const oynatYan = (ad, { tekrar = false, solma = 0.35, sureSn = null, bas: basT = 0 } = {}, cond = da) => {
+      kaydaEkle(kayit, ad);
+      const opts = { tekrar, solma, ...(basT ? { bas: basT } : {}) };
+      if (sureSn !== null) opts.sure = Math.max(0.05, sureSn) * AYAR.tempo;
+      return oynat(ad, opts, cond);
+    };
+
+    if (id === 'armut') {
+      const tvMod = alt === 'tv' ? true : alt === 'uyukla' ? false : Math.random() < 0.5;
+      kayit.altTur = tvMod ? 'tv' : 'uyukla';
+      const kalkReal = var_('armut_kalk') ? klipReal('armut_kalk', 3.5) : 0;
+      if (tvMod) {
+        const durKare = (M.klip.armut_yat?.eller_ensede ?? 97) + 10;
+        const girisKlipSn = kare2sn(durKare);
+        await oynatYan('armut_yat', { tekrar: false, solma: 0.35, sureSn: Math.min(bitis - gercekSaat - kalkReal - 0.4, girisKlipSn / AYAR.tempo) }, da);
+        if (d() && simdiki?.clip.name === 'armut_yat') {
+          const a = simdiki, t0 = kare2sn(durKare), t1 = kare2sn(durKare + 0.5);
+          const bit = Math.min(Math.min(hedefBitis, bitis) - kalkReal - 0.3, bitis - kalkReal - 0.25);
+          if (bit > gercekSaat + 0.4) {
+            await kare(() => {
+              if (!d() || gercekSaat >= bit || simdiki !== a) return 'tamam';
+              if (a.act.time >= t1) a.act.time = t0 + ((a.act.time - t0) % Math.max(1e-3, t1 - t0));
+              return null;
+            });
+          }
+        }
+        if (d() && var_('armut_kalk')) await oynatYan('armut_kalk', { tekrar: false, solma: 0.45 }, d);
+      } else {
+        await oynatYan('armut_yat', { tekrar: false, solma: 0.35 }, da);
+        if (d()) {
+          const uyuklaKalan = Math.min(hedefBitis, bitis) - gercekSaat - kalkReal - 0.25;
+          if (uyuklaKalan > 0.5 && var_('armut_uyukla')) {
+            await oynatYan('armut_uyukla', { tekrar: true, solma: 0.3, sureSn: uyuklaKalan }, () => d() && gercekSaat < bitis - kalkReal - 0.2);
+          }
+          if (d() && var_('armut_kalk')) await oynatYan('armut_kalk', { tekrar: false, solma: 0.3 }, d);
+        }
+      }
+      if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+    } else if (id === 'kitaplik') {
+      // Yürüyüş sırasında ziyaretçi aynı büstü açtıysa diğer serbest büstü dene; yoksa kitap / eğilme
+      if (seciliBust && mesgulFn?.('bust', seciliBust)) {
+        const baska = (parcalarAl()?.eser ?? []).filter((o) => o.userData?.parca?.bust && !mesgulFn?.('bust', o));
+        seciliBust = baska.length ? baska[Math.floor(Math.random() * baska.length)] : null;
+      }
+      const tumBustSimdi = (parcalarAl()?.eser ?? []).filter((o) => o.userData?.parca?.bust);
+      const bustUygunSimdi = var_('bust_al_alt') && var_('bust_birak_alt') && var_('bust_tut')
+        && (!tumBustSimdi.length ? (alt === 'bust' || (alt !== 'kitap' && Math.random() < 0.7)) : (seciliBust && !mesgulFn?.('bust', seciliBust)));
+      if (bustUygunSimdi) {
+        kayit.altTur = 'bust';
+        let obj = seciliBust;
+        let alK = 'bust_al_alt', birakK = 'bust_birak_alt', yerB = [ben.x, ben.y], kb = null, tabanZ = 725;
+        if (obj) {
+          kb = new THREE.Box3().setFromObject(obj);
+          tabanZ = kb.min.z;
+          alK = bustKlibiSec(tabanZ, 'al') ?? 'bust_al_alt';
+          birakK = bustKlibiSec(tabanZ, 'birak') ?? 'bust_birak_alt';
+          const rn = M.klip[alK]?.bust?.raf_nokta ?? [-15, -380, tabanZ];
+          yerB = [(kb.min.x + kb.max.x) / 2 - rn[1], (kb.min.y + kb.max.y) / 2 + rn[0]];
+          if (Math.hypot(yerB[0] - ben.x, yerB[1] - ben.y) > 40) {
+            if (!(await yuru({ x: yerB[0], y: yerB[1], psi: -Math.PI / 2 }, da, { son: null }))) return false;
+          }
+        }
+        const B = {
+          obj, ust: obj?.parent ?? null, p: obj?.position.clone() ?? null, q: obj?.quaternion.clone() ?? null,
+          q0w: obj?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion(),
+          yari: kb ? (kb.max.z - kb.min.z) / 2 : 140, tabanZ, klip: alK, birak: birakK,
+          ad: obj?.userData?.parca?.eser?.id ?? obj?.userData?.parca?.ad ?? 'bust',
+          tutuluyor: false, cakisma: false, w: 0,
+        };
+        otonomBust = B;
+        const cakisma = () => B.cakisma || (B.obj && !!mesgulFn?.('bust', B.obj));
+        let baglandi = false;
+        try {
+          const mAl = M.klip[alK] ?? {}, alKare = mAl.al ?? 26, alSn = kare2sn(alKare) / AYAR.tempo;
+          let elapsed = 0;
+          kare((dt) => {
+            if (!d() || otonomBust !== B) return 'tamam';
+            elapsed += dt;
+            if (elapsed / AYAR.tempo >= alSn) {
+              if (!cakisma()) {
+                if (B.obj && (sahne ?? B.ust)) { (sahne ?? B.ust).attach(B.obj); baglandi = true; }
+                B.tutuluyor = true;
+                kokKay(BUST_GERI, 0, reduce ? 0.01 : 0.3);
+              }
+              return 'tamam';
+            }
+            return null;
+          });
+          await oynatYan(alK, { tekrar: false, solma: 0.3 }, d);
+          if (d() && !cakisma()) {
+            ustKatman('bust_tut');
+            kaydaEkle(kayit, 'bust_tut');
+            // Genel plan kamerasından hem Biggie'nin yüzü hem elindeki büst engelsiz görünsün (psi 0 → kameraya, büst soluna 50°)
+            const goster = { x: -1150, y: 120, psi: 0.0 };
+            await yuru(goster, () => da() && !cakisma(), { son: 'dur' });
+            if (d() && !cakisma()) {
+              const donusEst = 1.6, birakEst = klipReal(birakK, 2.7);
+              const kal = Math.min(7.5, Math.min(hedefBitis, bitis) - gercekSaat - donusEst - birakEst - 0.5);
+              if (kal > 0.6) {
+                const bit = gercekSaat + kal;
+                await kare(() => (!d() || cakisma() || gercekSaat >= bit ? 'tamam' : null));
+              }
+            }
+          }
+          if (d() && (baglandi || B.tutuluyor)) {
+            await yuru({ x: yerB[0] + BUST_GERI + BUST_DON_PAY, y: yerB[1], psi: -Math.PI / 2 }, d, { son: 'dur' });
+            if (d()) {
+              ustKatman(null);
+              const birakT = (BUST_BIRAK_KAY / fps) / AYAR.tempo;
+              let bElapsed = 0, kaydiMi = false;
+              kare((dt) => {
+                if (!d() || otonomBust !== B || kaydiMi) return 'tamam';
+                bElapsed += dt;
+                if (bElapsed / AYAR.tempo >= birakT) { kaydiMi = true; kokKay(-BUST_GERI - BUST_DON_PAY, 0, reduce ? 0.01 : 0.25); return 'tamam'; }
+                return null;
+              });
+              await oynatYan(birakK, { tekrar: false, solma: 0.3 }, d);
+            }
+          }
+        } finally {
+          ustKatman(null);
+          if (otonomBust === B) otonomBust = null;
+          if (B.obj && B.ust) {
+            if (B.obj.parent !== B.ust) B.ust.attach(B.obj);
+            B.obj.position.copy(B.p);
+            B.obj.quaternion.copy(B.q);
+            B.obj.updateMatrixWorld(true);
+          }
+        }
+        if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+      } else {
+        kayit.altTur = 'kitap';
+        const havuz = ['egil_bak', 'kitap_al_alt', 'kitap_al_orta', 'kitap_al_ust'].filter(var_);
+        const secimler = [];
+        if (havuz.length) {
+          const k1 = havuz[Math.floor(Math.random() * havuz.length)];
+          secimler.push(k1);
+          const diger = havuz.length > 1 ? havuz.filter((x) => x !== k1) : havuz;
+          if (Math.random() < 0.65) secimler.push(diger[Math.floor(Math.random() * diger.length)]);
+        }
+        for (let i = 0; i < secimler.length && da(); i++) {
+          const k = secimler[i];
+          if (i > 0 && hedefBitis - gercekSaat > klipReal(k, 4.3) + 1.8) {
+            await oynatYan('dur', { tekrar: true, solma: 0.3, sureSn: Math.min(2.0, hedefBitis - gercekSaat - klipReal(k, 4.3) - 0.3) }, da);
+          }
+          if (da() && gercekSaat + klipReal(k, 4.3) < bitis) await oynatYan(k, { tekrar: false, solma: 0.35 }, da);
+        }
+        if (da()) {
+          const kalan = Math.min(hedefBitis, bitis) - gercekSaat;
+          if (kalan > 0.6) await oynatYan('dur', { tekrar: true, solma: 0.3, sureSn: Math.min(2.5, kalan) }, da);
+          else await oynat('dur', { tekrar: true, solma: 0.3 });
+        }
+      }
+    } else if (id === 'oyun_rafi') {
+      const dizTam = var_('diz_cok') && var_('kutu_al_diz') && var_('diz_bekle') && var_('kutu_cevir_sag') && var_('kutu_cevir_sol') && var_('kutu_rafa_birak') && var_('diz_kalk');
+      const tumKutular = parcalarAl()?.oyun ?? [];
+      if (seciliKutu && (mesgulFn?.('oyun', seciliKutu) || mesgulFn?.('oyun', null))) seciliKutu = null;
+      const kutuHazir = kutuBilgi && dizTam && (!tumKutular.length ? (alt !== 'bak') : !!seciliKutu);
+      if (kutuHazir) {
+        kayit.altTur = 'kutu';
+        const kalkReal = klipReal('diz_kalk', 1.7), birakReal = klipReal('kutu_rafa_birak', 4.4);
+        const m = seciliKutu, P = m?.userData?.parca;
+        let K = null;
+        if (m && P) {
+          const km = kutuBilgi.km, ileri = Array.isArray(km.ust_merkez) ? -km.ust_merkez[1] : 559.1;
+          const ustQ = P.ustQ ? P.ustQ.clone() : P.yuva.q.clone();
+          const altZ = kutuYariBoy(m, ustQ).alt;
+          const hedefP = new THREE.Vector3(ben.x + ileri, kutuBilgi.gy, Math.max((OYUN_RAFI_UST ?? 420) + P.kalin / 2 + 1, (OYUN_RAFI_UST ?? 420) + 1 + altZ));
+          P.olcu ??= (() => { const sz = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3()); return [sz.x, sz.y, sz.z]; })();
+          K = {
+            m, P, ust: m.parent, onX: kutuBilgi.onX, donYari: Math.hypot(...(P.olcu ?? [300, 300, 80])) / 2,
+            hedefP, hedefQ: ustQ, don: 0, cakisma: false, devredildi: false, ustte: false,
+            yolIptal() { K.iptalEdildi = true; }, iptalEdildi: false,
+          };
+          otonomKutu = K;
+        }
+        const cakisma = () => !!K?.cakisma || (K && !!mesgulFn?.('oyun', K.m));
+        const durdur = () => !d() || K?.iptalEdildi || K?.devredildi;
+        try {
+          await oynatYan('diz_cok', { tekrar: false, solma: 0.35 }, da);
+          if (d() && !cakisma()) {
+            const mAl = M.klip.kutu_al_diz ?? {}, alKare = mAl.al ?? 42, birakKare = mAl.birak ?? 100;
+            let yolSoz = null, alTriggered = false;
+            if (K) {
+              const alSure = kare2sn(alKare) / AYAR.tempo, yolSn = Math.max(0.8, (birakKare - alKare) / fps);
+              let elapsed = 0;
+              kare((dt) => {
+                if (!d() || otonomKutu !== K || K.devredildi || cakisma()) return 'tamam';
+                elapsed += dt;
+                if (!alTriggered && elapsed / AYAR.tempo >= alSure) {
+                  alTriggered = true;
+                  yolSoz = kutuRafUstuneSur(K, yolSn, durdur).then((ok) => { if (ok) K.ustte = true; });
+                  return 'tamam';
+                }
+                return null;
+              });
+            }
+            await oynatYan('kutu_al_diz', { tekrar: false, solma: 0.3 }, () => d() && !K?.devredildi && !cakisma());
+            if (yolSoz) await yolSoz;
+            if (K && K.ustte && d() && !cakisma()) {
+              m.position.copy(K.hedefP); m.quaternion.copy(K.hedefQ);
+            }
+          }
+          const cevirebilir = () => da() && !cakisma() && (!K || K.ustte) && gercekSaat + 2.6 + birakReal + kalkReal < bitis;
+          if (cevirebilir()) {
+            await oynatYan('diz_bekle', { tekrar: true, solma: 0.25, sureSn: 0.8 }, cevirebilir);
+          }
+          for (const [klipAdC, yonD] of [['kutu_cevir_sag', 1], ['kutu_cevir_sol', -1]]) {
+            if (!cevirebilir()) break;
+            const cMeta = M.klip[klipAdC]?.kutu?.don, cA = akt.get(klipAdC);
+            const qBas = K ? K.m.quaternion.clone() : null;
+            if (K && Array.isArray(cMeta) && cA) {
+              kare(() => {
+                if (simdiki !== cA || durdur()) return 'tamam';
+                const aci = (egriDeger(cMeta, cA.act.time * fps + 1) * Math.PI) / 180;
+                K.m.quaternion.copy(Rz(aci).multiply(qBas));
+                return null;
+              });
+            }
+            await oynatYan(klipAdC, { tekrar: false, solma: 0.25 }, () => d() && !cakisma());
+            if (K && !durdur() && !cakisma()) {
+              K.don += yonD;
+              K.m.quaternion.copy(Rz((-K.don * Math.PI) / 2).multiply(K.hedefQ));
+            }
+            if (yonD > 0 && cevirebilir()) {
+              await oynatYan('diz_bekle', { tekrar: true, solma: 0.25, sureSn: Math.min(1.2, bitis - gercekSaat - 1.5 - birakReal - kalkReal) }, cevirebilir);
+            }
+          }
+          if (d() && !K?.devredildi) {
+            if (K && (!K.ustte && K.m.position.distanceTo(K.P.yuva.p) < 5 && !cakisma())) {
+              // Hic yerinden kaldirilmadiysa direkt kalk
+            } else {
+              let donSoz = null;
+              if (K) {
+                const mB = M.klip.kutu_rafa_birak ?? {}, alB = mB.al ?? 52;
+                const alSure = kare2sn(alB) / AYAR.tempo, yolSn = Math.max(0.8, ((mB.birak ?? 110) - alB) / fps);
+                let elapsed = 0;
+                kare((dt) => {
+                  if (!d() || otonomKutu !== K || K.devredildi) return 'tamam';
+                  elapsed += dt;
+                  if (elapsed / AYAR.tempo >= alSure) {
+                    donSoz = kutuRafaKoySur(K, yolSn, durdur);
+                    return 'tamam';
+                  }
+                  return null;
+                });
+              }
+              await oynatYan('kutu_rafa_birak', { tekrar: false, solma: 0.25 }, () => d() && !K?.devredildi);
+              if (donSoz) await donSoz;
+              if (K && !K.devredildi && d()) {
+                K.m.position.copy(K.P.yuva.p); K.m.quaternion.copy(K.P.yuva.q); K.ustte = false;
+              }
+            }
+          }
+          if (d()) await oynatYan('diz_kalk', { tekrar: false, solma: 0.25 }, d);
+        } finally {
+          if (otonomKutu === K) otonomKutu = null;
+          if (K && !K.devredildi) {
+            if (K.ust && K.m.parent !== K.ust) K.ust.attach(K.m);
+            K.m.position.copy(K.P.yuva.p);
+            K.m.quaternion.copy(K.P.yuva.q);
+          }
+        }
+        if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+      } else {
+        const dizVar = var_('diz_cok') && var_('diz_bekle') && var_('diz_kalk');
+        if (dizVar && (Math.random() < 0.7 || !var_('egil_bak'))) {
+          await oynatYan('diz_cok', { tekrar: false, solma: 0.35 }, da);
+          if (d()) {
+            const kalkReal = klipReal('diz_kalk', 1.7);
+            const bekleKalan = Math.min(hedefBitis, bitis) - gercekSaat - kalkReal - 0.25;
+            if (bekleKalan > 0.5) {
+              await oynatYan('diz_bekle', { tekrar: true, solma: 0.3, sureSn: bekleKalan }, () => d() && gercekSaat < bitis - kalkReal - 0.2);
+            }
+            if (d()) await oynatYan('diz_kalk', { tekrar: false, solma: 0.3 }, d);
+          }
+          if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+        } else if (var_('egil_bak')) {
+          await oynatYan('egil_bak', { tekrar: false, solma: 0.35 }, da);
+          const kalan = Math.min(hedefBitis, bitis) - gercekSaat;
+          if (da() && kalan > 0.6) await oynatYan('dur', { tekrar: true, solma: 0.3, sureSn: Math.min(3, kalan) }, da);
+          else if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+        }
+      }
+    } else if (id === 'buzdolabi') {
+      const buzD = BIGGIE_DURAK.find((x) => x.id === 'buzdolabi') ?? { id: 'buzdolabi', yer: [1220, 300], yon: 90, klip: 'buzdolabi_ac', yedek: 'buzdolabi_bos', durus: { meta: 'durus_mm', pay: 190 } };
+      if (elma.kalan > 0 && !elma.elde) {
+        kaydaEkle(kayit, 'buzdolabi_ac');
+        elma.hizli = true;
+        try {
+          const ok = await buzdolabiGorevi(buzD, da);
+          if (ok && elma.elde && da()) {
+            await oynatYan('dur', { tekrar: true, solma: 0.35 });
+            kaydaEkle(kayit, 'elma_ye');
+            const yeSon = bitis - 3.6;
+            await kare(() => (!d() ? 'iptal' : !elma.elde || (elma.bitti && !elma.atiliyor) || gercekSaat >= yeSon ? 'tamam' : null));
+            if (d() && elma.elde && !elma.bitti) {
+              elma.bitti = true; elma.isiriyor = null; elma.gor = 4;
+              if (/^elma_/.test(ust.ad ?? '')) ustKatman(null);
+            }
+            if (d() && elma.elde && !elma.atiliyor) {
+              kaydaEkle(kayit, 'elma_firlat');
+              await firsat(d);
+            }
+          }
+        } finally {
+          elma.hizli = false;
+        }
+        if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+      } else {
+        kaydaEkle(kayit, 'buzdolabi_bos');
+        await buzdolabiGorevi(buzD, da);
+        const kalan = Math.min(hedefBitis, bitis) - gercekSaat;
+        if (da() && kalan > 0.6) await oynatYan('dur', { tekrar: true, solma: 0.3, sureSn: Math.min(2.5, kalan) }, da);
+        else if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+      }
+    } else if (id === 'dans') {
+      const varolan = (dansKlipler.length ? dansKlipler : DANSLAR).filter(var_);
+      const ad = tekrarsiz('dans', varolan) ?? varolan[0];
+      if (ad) {
+        bakis = 'kamera';
+        await oynatYan(ad, { tekrar: false, solma: 0.4, sureSn: Math.min(maxSure - 1.2, klipReal(ad, 6) + 0.05) }, da);
+        bakis = null;
+      }
+      if (d()) await oynatYan('dur', { tekrar: true, solma: 0.4, sureSn: Math.min(1.2, Math.max(0.2, bitis - gercekSaat)) }, da);
+    } else if (id === 'muzik') {
+      const sureSn = Math.max(2, Math.min(maxSure, hedefBitis - gercekSaat));
+      await oynatYan('muzik', { tekrar: true, solma: 0.45, sureSn }, da);
+    } else if (id === 'yaslan') {
+      await oynatYan('yaslan', { tekrar: false, solma: 0.35 }, da);
+      const kalan = Math.min(hedefBitis, bitis) - gercekSaat;
+      if (da() && kalan > klipReal('yaslan', 4.3) + 1.4 && gercekSaat + klipReal('yaslan', 4.3) + 1.4 < bitis) {
+        await oynatYan('dur', { tekrar: true, solma: 0.3, sureSn: 1.2 }, da);
+        if (da()) await oynatYan('yaslan', { tekrar: false, solma: 0.35 }, da);
+      } else if (da() && kalan > 0.6) {
+        await oynatYan('dur', { tekrar: true, solma: 0.3, sureSn: Math.min(2.5, kalan) }, da);
+      }
+      if (d()) await oynat('dur', { tekrar: true, solma: 0.3 });
+    }
+
+    if (!d()) return false;
+    kayit.bitis = +gercekSaat.toFixed(2);
+    kayit.sure = +(gercekSaat - bas).toFixed(2);
+    programGunluk.push(kayit);
+    aktifProgram = null;
+    olay('program-bitti', kayit);
+    return true;
+  }
+  async function programDongusu(d) {
+    let tur = 'masa';
+    while (d()) {
+      if (tur === 'masa') {
+        const yurumeBas = gercekSaat;
+        if (ben.yer !== 'koltuk') {
+          if (!(await yereIn(d))) return;
+          if (!(await koltugaOtur(d))) return;
+        }
+        if (!(await kaydir(YER.masa, d))) return;
+        const yurumeSn = +(gercekSaat - yurumeBas).toFixed(2);
+        const bas = gercekSaat;
+        const hedefSn = kenet(rastgele([AYAR.masaMin, AYAR.masaMax]), AYAR.masaMin + 0.1, Math.max(AYAR.masaMin + 0.1, AYAR.masaMax - 0.1));
+        const kayit = { tur: 'masa', eylem: 'masa', baslangic: +bas.toFixed(2), yurumeSn, hedefSure: +hedefSn.toFixed(2), bitis: 0, sure: 0, klipler: [] };
+        aktifProgram = kayit;
+        olay('program-basla', { tur: 'masa', eylem: 'masa', hedefSure: kayit.hedefSure });
+        const ok = await masaDongusu(d, { sureSn: hedefSn, kayit });
+        if (!ok || !d()) return;
+        kayit.bitis = +gercekSaat.toFixed(2);
+        kayit.sure = +(gercekSaat - bas).toFixed(2);
+        programGunluk.push(kayit);
+        aktifProgram = null;
+        olay('program-bitti', kayit);
+        tur = 'yan';
+        continue;
+      }
+      const sec = yanEylemSec();
+      if (!sec) { tur = 'masa'; continue; }
+      if (!(await yanEylemYap(sec, d))) return;
+      tur = Math.random() < AYAR.masayaDonOlasilik ? 'masa' : 'yan';
+    }
   }
 
   // Hareketsiz yerleştirme (hareket azaltma; lab ?karakter=masa)
@@ -1684,9 +2422,11 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     nesil++;
     kareler.clear(); // eski görevlerin kare işleri (kilitli klip dahil) bırakılır
     kilit = Promise.resolve();
+    aktifProgram = null;
+    masaZorlaBitir = false;
     for (const ad of ['merdiven', 'ip']) if (arac[ad]) arac[ad].visible = false;
     yereKoy(YER.masa);
-    bakis = null; tepkiler = []; etki = null;
+    bakis = null; etki = null;
     Object.assign(salin, { a: 0, v: 0, taban: null });
     Object.assign(donus, { a: 0, v: 0, hedef: 0 });
     ben.yer = 'koltuk';
@@ -1703,7 +2443,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
       a.oynadi = true;
       simdiki = a;
     }
-    if (!reduce) { const nes = nesil; masaDongusu(() => nes === nesil); }
+    if (!reduce) { const nes = nesil; programDongusu(() => nes === nesil); }
   }
 
   // ---- kenara çekilme gereği: kadrajı masa başındaki karakterin kapladığı yakın planlar ----
@@ -1746,7 +2486,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   // kez hesaplanır (yaklaşma hızı iki kare arasındaki uzaklık farkından)
   let kenarSon = { saat: -1, sonuc: false }, uzOnce = null;
   function kenarGerek() {
-    if (!story || ben.yer !== 'koltuk') return false;
+    if (!story || ben.yer !== 'koltuk' || sunum.aktif) return false;
     if (kenarSon.saat === saat) return kenarSon.sonuc;
     const ks = kenarDuraklari(), fid = story.focusedId, c = story.camera.position;
     const uz = new Map(ks.map((k) => [k.id, k.pos.distanceTo(c)])), dt = uzOnce ? saat - uzOnce.saat : 0;
@@ -1777,6 +2517,8 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
   let kafaDegisti = false;
   const kareSonlari = new Set(); // v8.1: klip karıştırıldıktan sonra çalışan işler (core/oda-sunum.js büst tutuşu, IK)
   function update(t, dt) {
+    const gercekDt = dt;
+    gercekSaat += gercekDt;
     dt *= AYAR.tempo;
     saat += dt;
     if (kafaDegisti) { kafa.quaternion.copy(kafaTaban); kafaDegisti = false; } // klip kafayı yazmasa da bakış birikmesin
@@ -1787,6 +2529,7 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     mixer.update(dt);
     ustSonrasi();
     elmaGorunurluk();
+    armutKaresi(gercekDt);
     const k = kliplerdenOku();
     kokuKaydir();
     let oe = null, don = 0;
@@ -1800,7 +2543,8 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     karakteriYaz(k, oe, don);
     if (koltuk.obj) koltuguYaz(k, oe, don);
     kafaCevir(dt);
-    for (const f of kareSonlari) { try { f(dt); } catch (e) { console.error('kare sonu', e); } } // v8.1: sunumun IK'sı (büst tutuşu)
+    bustKaresi(dt);
+    for (const f of kareSonlari) { try { f(dt); } catch (e) { console.error('kare sonu', e); } } // sunum kare sonu işleri (fare vb.)
   }
   // İnişte klibin zamanını ve kökün ek yüksekliğini biz veririz
   function inisZamani() {
@@ -1894,9 +2638,11 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     if (koltuk.ust) { koltuk.ust.position.z = koltuk.ust0 * koltuk.katlama; koltuk.ust.rotation.z = don; }
     if (oe) for (const p of koltuk.minder) { p.m.scale.z = 1 - oe.ez; p.m.position.z = p.z0 + koltuk.minderTaban * oe.ez; }
   }
-  // Kafa bakışı: kameraya (dans ederken, üzerine gelinince) ya da yakın plandaki ürüne (kenardayken); klibin üstüne eklenir
+  // Kafa bakışı: yalnız program içi dans/bakış sırasında (tıklama/hover yok; armut uyuklamada kafa dönmez)
   function kafaCevir(dt) {
-    const hedef = reduce || !story ? null : uzerinde && Math.abs(donus.a) < 0.1 ? 'kamera' : bakis; // dönükken kameraya bakmaz
+    const kAd = simdiki?.clip.name;
+    const uyku = kAd === 'armut_uyukla' || kAd === 'armut_yat';
+    const hedef = reduce || !story || uyku ? null : bakis;
     bak.k += ((hedef ? 1 : 0) - bak.k) * Math.min(1, dt * 3);
     if (!kafa || bak.k < 0.01 || !story) return;
     kafaTaban.copy(kafa.quaternion);
@@ -1999,12 +2745,8 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     }
     return en;
   }
-  function tepki(tur) {
-    if (reduce || saat - sonTepki < AYAR.tepkiAra) return;
-    if (ben.yer !== 'koltuk') return;
-    if (tur === 'sablon' && Math.random() > AYAR.sablonTepki) return;
-    sonTepki = saat;
-    tepkiler = [tur === 'tik' ? (Math.random() < 0.6 ? 'sevin' : 'kafa_salla') : Math.random() < 0.5 ? 'sevin' : 'inanamama'];
+  function tepki() {
+    return; // Faz 1: tıklama/şablon değişimi karakteri etkilemez
   }
 
   // ---- dışarıya ----
@@ -2074,48 +2816,10 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
         xrayHesapla(cam);
       };
     },
-    // Denetleyici kurulunca: kamera, odak ve tıklamalar
+    // Denetleyici kurulunca: kamera ve odaklar (Faz 1: tıklama, hover ve şablon değişimi karakteri etkilemez, arka nesneyi engellemez)
     bagla(s) {
       story = s;
       kenarlar = null;
-      const host = s.renderer?.domElement?.parentElement;
-      if (!host) return;
-      let sonHover = 0, asagiNokta = null;
-      host.addEventListener('pointermove', (e) => {
-        if (e.pointerType === 'touch' || performance.now() - sonHover < 90) return;
-        sonHover = performance.now();
-        uzerinde = isinda(e) !== null;
-      });
-      // İmleç dairesi: konum her harekette, altındaki ürün ~60 ms'de bir (yakın planda kapalı; dokunmatikte fare yok)
-      host.addEventListener('pointermove', (e) => {
-        if (e.pointerType === 'touch') return;
-        fare.x = e.clientX;
-        fare.y = e.clientY;
-        if (performance.now() - fare.t < 60) return;
-        fare.t = performance.now();
-        fare.zone = s.focusedId ? null : s.hit?.(e.clientX, e.clientY) ?? null;
-      });
-      host.addEventListener('pointerleave', () => { uzerinde = false; fare.zone = null; });
-      host.addEventListener('pointerdown', (e) => { asagiNokta = [e.clientX, e.clientY]; }, true);
-      // Karaktere tıklama ürüne gitmesin (önündeyse): yakalama evresinde durdurulur. İmleç dairesi açıkken ürün
-      // görünür: tıklama ürüne gider
-      host.addEventListener('pointerup', (e) => {
-        if (!asagiNokta || Math.hypot(e.clientX - asagiNokta[0], e.clientY - asagiNokta[1]) > 8) return;
-        if (fareDelikte()) return;
-        const t = isinda(e);
-        if (t === null) return;
-        const z = s.hit?.(e.clientX, e.clientY), c = z && s.api?.center(z);
-        if (c && c.distanceTo(s.camera.position) < t) return; // ürün önde
-        e.stopPropagation();
-        tepki('tik');
-        uzerinde = true;
-      }, true);
-      // Şablon değişince ara sıra tepki (panelin onChange'i korunur)
-      if (s.api) {
-        let oc = s.api.onChange;
-        const sar = (z, i) => { oc?.(z, i); tepki('sablon'); };
-        Object.defineProperty(s.api, 'onChange', { configurable: true, get: () => sar, set: (f) => { oc = f; } });
-      }
     },
     asagi() { yonet('oda'); },
     // Rehberli sunum (core/oda-sunum.js): olayları dinle (ad, veri) → bırakma işlevi; durağa git (D: BIGGIE_DURAK
@@ -2136,20 +2840,45 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
       let t = 0;
       return kare((dt) => { if (tutan !== S) return 'iptal'; t = Math.min(1, t + dt / Math.max(0.01, sure)); ben.psi = b + de * yumusak(t); return t >= 1 ? 'tamam' : null; }).then((r) => r === 'tamam');
     },
-    // v8.2: kök yerinde (dx, dy) mm kayar (sure sn, yumuşak; büst rafın önünden geri adım: core/oda-sunum.js)
-    kay(dx, dy, sure = 0.3) {
-      const x0 = ben.x, y0 = ben.y, n = nesil;
-      let t = 0;
-      return kare((dt) => { if (n !== nesil) return 'iptal'; t = Math.min(1, t + dt / Math.max(0.01, sure)); const u = yumusak(t); ben.x = x0 + dx * u; ben.y = y0 + dy * u; return t >= 1 ? 'tamam' : null; }).then((r) => r === 'tamam');
-    },
+    // v8.2: kök yerinde (dx, dy) mm kayar (sure sn, yumuşak; büst rafın önünden geri adım)
+    kay: kokKay,
     // Çalan klip ve zamanı (sn, kare): armudun ezilmesi klibe bağlanır (core/oda-sunum.js)
     klipZamani() { const a = simdiki; return a ? { ad: a.clip.name, t: a.act.time, sure: a.clip.duration, kare: a.act.time * fps + 1, agirlik: a.act.getEffectiveWeight() } : null; },
     // Deri ağları (kadraj ölçümünde örtülme: core/oda-kadraj.js olcum)
     deriAglari() { const l = []; yer.traverse((o) => { if (o.isSkinnedMesh && o.visible) l.push(o); }); return l; },
     calismayaDon() { sunum.aktif = false; if (reduce) return; yonet('oda'); },
     get sunumda() { return sunum.aktif; },
-    // Sahnenin sunuma özgü ek bilgisi: engel (yol bulma: [{ k } | { d }], core/oda-portfolyo.js ENGEL), cop() → { x, y, z, r }
-    sunumAyar({ engel, cop } = {}) { if (engel) ekEngel = engel.filter((e) => e.k || e.d); if (cop) copFn = cop; },
+    // Sahnenin sunuma özgü ek bilgisi: engel (yol bulma), cop(), parcalar(), mesgul(tur, obj), armut
+    sunumAyar({ engel, cop, parcalar, mesgul, armut } = {}) {
+      if (engel) ekEngel = engel.filter((e) => e.k || e.d);
+      if (cop) copFn = cop;
+      if (parcalar !== undefined) parcalarFn = parcalar;
+      if (mesgul !== undefined) mesgulFn = mesgul;
+      if (armut !== undefined) armutObj = armut;
+    },
+    // Ziyaretçi sahneden bir objeyi açtığında çakışma bildirir: Biggie bekletmez, objeyi bırakıp/yerine koyup başka aksiyona geçer
+    ziyaretciAldi(tur, obj = null) {
+      if (tur === 'bust' && otonomBust && (!obj || otonomBust.obj === obj)) {
+        otonomBust.cakisma = true;
+        return true;
+      }
+      if (tur === 'oyun' && otonomKutu) {
+        otonomKutu.cakisma = true;
+        if (!obj || otonomKutu.m === obj) {
+          otonomKutu.devredildi = true;
+          otonomKutu.yolIptal?.();
+        }
+        return true;
+      }
+      return false;
+    },
+    get tutulanNesne() {
+      if (otonomBust) return { tur: 'bust', obj: otonomBust.obj, ad: otonomBust.ad };
+      if (otonomKutu) return { tur: 'oyun', obj: otonomKutu.m, no: otonomKutu.P?.no ?? null };
+      return null;
+    },
+    armutZorla(u) { armutZorlaVal = u === null || u === undefined ? null : +u; },
+    get armut() { return armutEz ? { u: +armutU.toFixed(3), oturak: Math.round(armutEz.oturak()), sirt: armutEz.sirt().map(Math.round) } : null; },
     get elma() { return { kalan: elma.kalan, elde: !!elma.elde, isirik: elma.isirik, bitti: elma.bitti, atilan: elma.atilan, isabet: [...elma.isabet], yay: elma.yay ?? null }; },
     get yerTutucu() { return [...sunum.yerTutucu]; },
     // Sağ el kemiği (v5: eşya ele alınır; kemiğin yerel birimi metre): yoksa null
@@ -2177,11 +2906,14 @@ export function karakterOlustur(g, { reduce = false, zorla = null, sunum: sunumA
     masayaKoy,
     // v8.5: yürürken yolun kalan düğümleri ([{ x, y }]; robot süpürge bunlardan uzak durur), yürümüyorsa null
     get yolKalan() { return ben.yolKalan?.() ?? null; },
+    get gunluk() { return programGunluk.map((e) => ({ ...e, klipler: [...(e.klipler ?? [])] })); },
+    get aktifEylem() { return aktifProgram ? { ...aktifProgram, gecen: +(gercekSaat - aktifProgram.baslangic).toFixed(2) } : null; },
     get durum() { return { yer: ben.yer, x: Math.round(ben.x), y: Math.round(ben.y), psi: +ben.psi.toFixed(2), arac: ben.arac, klip: simdiki?.clip.name ?? null, koltuk: { katlama: koltuk.katlama, bagli: koltuk.bagli } }; },
     debug: {
       ben, koltuk, koltukYeri, YER, M, akt, oturAd, engeller, serbest: (a, b, E = engeller()) => serbest(a, b, E, AYAR.pay),
       yolBul: (a, b, E = engeller()) => yolBul(a, b, E, dugum), kenarDuraklari, XR, update, fare, donus,
       bekleyen: () => kareler.size,
+      gercekSaat: () => gercekSaat, programGunluk, yanEylemKuyruk, masaBitir: () => { masaZorlaBitir = true; },
       AYAR, elmaDurum: elma, sunum, copNoktasi, get buzDurusKaynak() { return buzDurusKaynak; }, xr: () => ({ ...xr, sol: XR.xrSol.value, guc: XR.xrGuc.value }), // süren kare işleri (görevlerin bekleyişleri): iptalden sonra birikmemeli
     },
   };
