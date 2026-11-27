@@ -205,18 +205,23 @@ function kitaplikGovde(r, { yerler, kutular, kitaplar }) {
 }
 // Sol duvara: yerel önü −y → dünya +x (rotateZ +90°), arkası duvarda
 const solDuvara = (geo, yc, derin) => geo.rotateZ(Math.PI / 2).translate(DUVAR_SOL + derin / 2, yc, 0);
-// Kitaplığın altındaki 2 üst üste çekmece: her biri ayrı grup, açılabilir (+x dünya), içi boş gerçek hacim (mm, Z yukarı)
-function kitaplikCekmeceleri(M) {
+// Kitaplığın altındaki 2 üst üste çekmece: her biri ayrı grup, açılabilir (+x dünya), içi boş gerçek hacim ve ortasında tutamaç (mm, Z yukarı)
+export function kitaplikCekmeceleri(M) {
   const { en: W, derin: D } = PORT.kitaplik, t = 25;
   const bantlar = [[83, 388, 'kitaplik_cekmece_alt'], [391, 697, 'kitaplik_cekmece_ust']];
   const x0 = -W / 2 + t + 10, x1 = W / 2 - t - 10; // gövde iç yan duvarlardan 10 mm ray payı
   const y0 = -D / 2 + 18, y1 = D / 2 - 25;          // ön yüzün arkasından arkalığın 15 mm önüne (kutu derinliği 327 mm)
   const wt = 14, ft = 12, bh = 215;                 // yan/arka/iç-ön duvar kalınlığı 14 mm, iç taban 12 mm, dış kutu yüksekliği 215 mm
+  const oyukMat = M.koyuAhsap ?? M.meseKoyu;
+  const tutamacMat = M.tutamac ?? M.meseKoyu;
   return bantlar.map(([z0, z1, ad], i) => {
     const g = new THREE.Group();
     g.name = ad;
+    const zc = Math.round((z0 + z1 - 28) / 2);
     const onGeo = [
       aralik(-W / 2 + t + 2, W / 2 - t - 2, -D / 2 - 2, -D / 2 + 18, z0, z1 - 28),
+    ].map((x) => solDuvara(x, PORT.kitaplik.y, D));
+    const oyukGeo = [
       aralik(-W / 2 + t + 2, W / 2 - t - 2, -D / 2 + 6, -D / 2 + 18, z1 - 28, z1),
     ].map((x) => solDuvara(x, PORT.kitaplik.y, D));
     const zb = z0 + 8;
@@ -227,12 +232,27 @@ function kitaplikCekmeceleri(M) {
       aralik(x0 + wt, x1 - wt, y1 - wt, y1, zb + ft, zb + bh),               // arka duvar
       aralik(x0 + wt, x1 - wt, y0, y0 + wt, zb + ft, zb + bh),               // iç ön duvar
     ].map((x) => solDuvara(x, PORT.kitaplik.y, D));
-    const onMesh = birlesik(onGeo, M.meseKoyu), kasaMesh = birlesik(kasaGeo, M.mese);
+    // Çekmece ön kapağının ortasında tutamaç (mm, çekmeceyle birlikte kayar)
+    const tutamacGeo = [
+      aralik(-116, 116, -D / 2 - 6, -D / 2 - 2, zc - 11, zc + 11),           // arka rozet (232 × 4 × 22 mm)
+      aralik(-94, -78, -D / 2 - 28, -D / 2 - 6, zc - 7, zc + 7),             // sol ayak (16 × 22 × 14 mm)
+      aralik(78, 94, -D / 2 - 28, -D / 2 - 6, zc - 7, zc + 7),               // sağ ayak (16 × 22 × 14 mm)
+      aralik(-110, 110, -D / 2 - 40, -D / 2 - 26, zc - 8, zc + 8),           // tutma çubuğu (220 × 14 × 16 mm)
+    ].map((x) => solDuvara(x, PORT.kitaplik.y, D));
+    const onMesh = birlesik(onGeo, M.meseKoyu);
+    const oyukMesh = birlesik(oyukGeo, oyukMat);
+    const kasaMesh = birlesik(kasaGeo, M.mese);
+    const tutamacMesh = birlesik(tutamacGeo, tutamacMat);
     onMesh.name = `${ad}_on`;
+    oyukMesh.name = `${ad}_oyuk`;
     kasaMesh.name = `${ad}_kasa`;
-    g.add(onMesh, kasaMesh);
+    tutamacMesh.name = `${ad}_tutamac`;
+    g.add(onMesh, oyukMesh, kasaMesh, tutamacMesh);
+    g.userData.parca = { tur: 'cekmece', index: i, ad };
     g.userData.cekmece = {
-      index: i, ad, band: [z0, z1], kapaliX: 0, maksAcik: 280, acikMm: 0, hedefMm: 0,
+      index: i, ad, band: [z0, z1], kapaliX: 0, maksAcik: 280,
+      acikMm: 0, hedefMm: 0, basMm: 0, gecen: 0, sure: 0, acik: false,
+      tutamacMerkez: [DUVAR_SOL + D + 26, PORT.kitaplik.y, zc],
       icHacim: { en: x1 - x0 - 2 * wt, derin: y1 - y0 - 2 * wt, yukseklik: bh - ft, tabanZ: zb + ft },
     };
     return g;
@@ -480,23 +500,42 @@ export function portfolyoIskelet(scene, { lang = 'tr', reduce = false, hafif = f
     if (index === 'hepsi' || index === 'all') hedef.push(...liste);
     else if (liste[index]) hedef.push(liste[index]);
     if (!hedef.length) return [];
-    const mm = (x, c) => Math.max(0, Math.min(c.maksAcik, typeof x === 'boolean' ? (x ? c.maksAcik : 0) : Number(x) || 0));
-    const hiz = sure > 0 ? Math.max(10, 280 / sure) : 0;
+    const mm = (x, c) => {
+      if (x === 'degistir' || x === 'toggle') return c.hedefMm > c.maksAcik * 0.5 ? 0 : c.maksAcik;
+      return Math.max(0, Math.min(c.maksAcik, typeof x === 'boolean' ? (x ? c.maksAcik : 0) : Number(x) || 0));
+    };
+    const sonuclar = [];
     for (const g of hedef) {
       const c = g.userData.cekmece;
       c.hedefMm = mm(acik, c);
-      if (sure <= 0 || reduce) { c.acikMm = c.hedefMm; c.hiz = 0; g.position.x = c.kapaliX + c.acikMm; }
-      else c.hiz = hiz;
+      c.acik = c.hedefMm > 0.5;
+      if (sure <= 0 || reduce) {
+        c.acikMm = c.hedefMm;
+        c.basMm = c.hedefMm;
+        c.gecen = 0;
+        c.sure = 0;
+        g.position.x = c.kapaliX + c.acikMm;
+      } else {
+        c.basMm = c.acikMm;
+        c.gecen = 0;
+        c.sure = sure;
+      }
+      sonuclar.push({ index: c.index, ad: g.name, acik: c.acik, acikMm: c.acikMm, hedefMm: c.hedefMm, sure: (sure <= 0 || reduce) ? 0 : sure });
     }
-    return hedef.map((g) => ({ ad: g.name, acikMm: g.userData.cekmece.acikMm, hedefMm: g.userData.cekmece.hedefMm }));
+    return sonuclar;
+  }
+  function cekmeceDegistir(index, { sure = 0.6 } = {}) {
+    const r = cekmece(index, 'degistir', { sure });
+    return r[0] ?? null;
   }
   // parcalar(): tıklanabilir küçük eşyalar (2026-11-03 v5; core/oda-sunum.js): rafın kutuları, kitaplığın eserleri ve kitapları
   const P = { nesne, yerler, ekran: null, dolu: false, armut: null,
     get cekmeceler() { return cekmeceler(); },
     cekmece,
+    cekmeceDegistir,
     parcalar() {
       const kit = nesne.kitaplik.children.find((c) => c.userData.kitaplar), raf = nesne.oyunlar.children.find((c) => c.userData.kutular);
-      return { oyun: raf?.userData.kutular ?? [], eser: kit?.userData.eserler ?? [], kitap: kit?.userData.kitaplar ?? null, cekmeceler: kit?.userData.cekmeceler ?? [] };
+      return { oyun: raf?.userData.kutular ?? [], eser: kit?.userData.eserler ?? [], kitap: kit?.userData.kitaplar ?? null, cekmeceler: cekmeceler() };
     },
     update(t) {
       if (performance.now() - ekranGoruldu < 500) P.ekran?.update?.(t);
@@ -504,9 +543,12 @@ export function portfolyoIskelet(scene, { lang = 'tr', reduce = false, hafif = f
       sonT = t;
       if (dt > 0) for (const g of cekmeceler()) {
         const c = g.userData.cekmece;
-        if (!c || Math.abs(c.acikMm - c.hedefMm) < 0.05) continue;
-        const step = (c.hiz || 600) * dt;
-        c.acikMm = Math.abs(c.hedefMm - c.acikMm) <= step ? c.hedefMm : c.acikMm + Math.sign(c.hedefMm - c.acikMm) * step;
+        if (!c || c.sure <= 0) continue;
+        c.gecen = Math.min(c.sure, c.gecen + dt);
+        const u = Math.min(1, c.gecen / c.sure);
+        const e = 1 - (1 - u) ** 3;
+        c.acikMm = c.basMm + (c.hedefMm - c.basMm) * e;
+        if (u >= 1) { c.acikMm = c.hedefMm; c.sure = 0; }
         g.position.x = c.kapaliX + c.acikMm;
       }
     } };
@@ -523,6 +565,7 @@ export function portfolyoIskelet(scene, { lang = 'tr', reduce = false, hafif = f
       tasDoku: kumDoku(43),
     };
     M.koyuAhsap = new THREE.MeshStandardMaterial({ color: 0x8a6440, map: M.mese.map, roughness: 0.7, envMapIntensity: 0.5 });
+    M.tutamac = new THREE.MeshStandardMaterial({ color: 0x2c2825, metalness: 0.55, roughness: 0.38, envMapIntensity: 0.9 });
     // Sağ duvar önce (ekran ve altındaki kutu oyunları): telefonun açılış kadrajına en yakın
     if (ekranM?.oledEkran) {
       P.ekran = ekranM.oledEkran({ lang, reduce, adimlar: SUREC });

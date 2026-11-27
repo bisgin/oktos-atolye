@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { karakterOlustur, AYAR } from '../core/oda-karakter.js';
 import { OLCU } from '../core/oda-olcu.js';
-import { ENGEL, PORT } from '../core/oda-portfolyo.js';
+import { ENGEL, PORT, kitaplikCekmeceleri, portfolyoIskelet } from '../core/oda-portfolyo.js';
 import { BIGGIE_DURAK } from '../core/oda-yerler.js';
 import { robotSurucu, rotaPayi, ROTA, ROBOT_R } from '../core/oda-robot.js';
 import { ESERLER } from '../core/cati-veri.js';
@@ -762,6 +762,95 @@ async function otonomProgram() {
   };
 }
 
+async function faz1cCekmece() {
+  grup = 'Faz 1c: kitaplık çekmece tutamaçları, ease-out, bağımsızlık';
+  const mat = {
+    mese: new THREE.MeshStandardMaterial({ color: 0xc4a070 }),
+    meseKoyu: new THREE.MeshStandardMaterial({ color: 0xba9464 }),
+    koyuAhsap: new THREE.MeshStandardMaterial({ color: 0x8a6440 }),
+    tutamac: new THREE.MeshStandardMaterial({ color: 0x2c2825 }),
+  };
+
+  // 1. Tutamaç geometrisi, ortalanma ve içi boş kasa
+  {
+    const cekler = kitaplikCekmeceleri(mat);
+    kontrol('2 kitaplık çekmecesi (alt ve üst) üretilir', cekler.length === 2, cekler.map((c) => c.name));
+    for (const g of cekler) {
+      const on = g.getObjectByName(`${g.name}_on`);
+      const kasa = g.getObjectByName(`${g.name}_kasa`);
+      const tut = g.getObjectByName(`${g.name}_tutamac`);
+      const onBox = on ? new THREE.Box3().setFromObject(on) : null;
+      const tutBox = tut ? new THREE.Box3().setFromObject(tut) : null;
+      const tutMid = tutBox ? tutBox.getCenter(new THREE.Vector3()) : null;
+      const c = g.userData.cekmece;
+      kontrol(`${g.name} tutamacı önde çıkıntılı, kapak ortasında ve aynı grup içinde`,
+        !!(onBox && tutBox && tut.parent === g && tutBox.max.x > onBox.max.x + 20 && Math.abs(tutMid.y - PORT.kitaplik.y) < 1 && c?.icHacim?.en > 950 && c?.icHacim?.yukseklik > 180),
+        { maxOnX: onBox?.max.x, maxTutX: tutBox?.max.x, tutY: tutMid?.y, kitY: PORT.kitaplik.y, icHacim: c?.icHacim });
+    }
+  }
+
+  // 2. Kübik ease-out ~0.6 sn açılma, tutamacın birlikte kayması ve tekrar tıklamayla kapanma
+  {
+    const sc = new THREE.Scene();
+    const port = portfolyoIskelet(sc, { reduce: false });
+    const kit = new THREE.Group();
+    const cekler = kitaplikCekmeceleri(mat);
+    kit.add(...cekler);
+    kit.userData.cekmeceler = cekler;
+    port.nesne.kitaplik.add(kit);
+
+    const g0 = cekler[0], tut0 = g0.getObjectByName(`${g0.name}_tutamac`);
+    sc.updateMatrixWorld(true);
+    const xBasTut = new THREE.Box3().setFromObject(tut0).max.x;
+
+    port.update(0);
+    const rAc = port.cekmeceDegistir(0, { sure: 0.6 });
+    kontrol('ilk tıklamada hedef 280 mm (açılır, sure 0.6)', rAc?.acik === true && rAc?.hedefMm === 280 && rAc?.acikMm === 0, rAc);
+    let dt = 0;
+    for (let i = 1; i <= 12; i++) { dt = i / 60; port.update(dt); } // 0.2 sn (1/3 süre)
+    const x200 = g0.userData.cekmece.acikMm;
+    for (let i = 13; i <= 36; i++) { dt = i / 60; port.update(dt); } // 0.6 sn
+    sc.updateMatrixWorld(true);
+    const xSonTut = new THREE.Box3().setFromObject(tut0).max.x;
+    kontrol('0.6 sn ease-out eğrisiyle 280 mm açılır ve tutamaç birlikte kayar',
+      x200 > 280 * 0.55 && Math.abs(g0.userData.cekmece.acikMm - 280) < 0.5 && Math.abs((xSonTut - xBasTut) - 280) < 0.5,
+      { t02Mm: +x200.toFixed(1), sonMm: +g0.userData.cekmece.acikMm.toFixed(2), tutFark: +(xSonTut - xBasTut).toFixed(2) });
+
+    const rKapat = port.cekmeceDegistir(0, { sure: 0.6 });
+    for (let i = 37; i <= 73; i++) port.update(i / 60);
+    kontrol('tekrar tıklamada 0 mm\'ye kapanır', rKapat?.acik === false && Math.abs(g0.userData.cekmece.acikMm) < 0.5, g0.userData.cekmece.acikMm);
+  }
+
+  // 3. Hareket azaltmada animasyonsuz anlık geçiş + Biggie programından bağımsızlık
+  {
+    const sc = new THREE.Scene();
+    const port = portfolyoIskelet(sc, { reduce: true });
+    const kit = new THREE.Group();
+    const cekler = kitaplikCekmeceleri(mat);
+    kit.add(...cekler);
+    kit.userData.cekmeceler = cekler;
+    port.nesne.kitaplik.add(kit);
+    const a1 = port.cekmeceDegistir(1, { sure: 0.6 });
+    const xAcik = cekler[1].position.x;
+    const a2 = port.cekmeceDegistir(1, { sure: 0.6 });
+    const xKapali = cekler[1].position.x;
+    kontrol('hareket azaltmada anlık geçiş (0 → 280 → 0, sure: 0)',
+      a1?.sure === 0 && a1?.acikMm === 280 && xAcik === 280 && a2?.sure === 0 && a2?.acikMm === 0 && xKapali === 0,
+      { a1, a2, xAcik, xKapali });
+
+    const s = kur({ zorla: 'merdiven', sunum: true, ek: true }), { k, D, oda } = s;
+    k.sunumAyar({ engel: ENGEL, parcalar: () => ({ ...oda.parcalar, cekmeceler: cekler }), armut: oda.armutObj });
+    D.yanEylemKuyruk.push('kitaplik:bust');
+    k.masayaKoy();
+    D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'kitaplik', 20);
+    await s.sure(18);
+    kontrol('Biggie otonom programda çekmeceye dokunmaz',
+      cekler.every((g) => g.userData.cekmece.acikMm === 0 && g.userData.cekmece.hedefMm === 0),
+      cekler.map((g) => g.userData.cekmece.acikMm));
+  }
+}
+
 // ---- çalıştır ----
 function goster(o) {
   document.getElementById('ozet').textContent = `${o.kaldi ? 'KALDI' : 'GEÇTİ'}: ${o.gecti} geçti, ${o.kaldi} kaldı (${o.sn} sn)`;
@@ -789,7 +878,7 @@ async function calistir() {
   const geri = tohumla(20261020), t0 = performance.now();
   try {
     bilgi = await glbBilgi();
-    const senaryo = [() => inisMasa('merdiven'), () => inisMasa('ip'), kenarDonme, iptal, () => kalkOtur('otur'), () => kalkOtur('otur2'), azalt, sozlesme7, yolV8, duraklarV85, kutuDiz85, robotV85, faz1bOzellikler, otonomProgram];
+    const senaryo = [() => inisMasa('merdiven'), () => inisMasa('ip'), kenarDonme, iptal, () => kalkOtur('otur'), () => kalkOtur('otur2'), azalt, sozlesme7, yolV8, duraklarV85, kutuDiz85, robotV85, faz1bOzellikler, faz1cCekmece, otonomProgram];
     for (const f of senaryo) {
       try { await f(); } catch (e) { kontrol('beklenmeyen hata', false, e?.stack ?? String(e)); }
     }

@@ -124,7 +124,7 @@ export const PORTRE_BAKIS = { min: -0.62, max: 0.62 };
 export const FOCUS = {
   // Kitaplık: v7: kadraj yalnız gözlerin bandı (z 650–2000; altı çekmece, üstü tepe)
   // v8.3: sabit (hesaplanan kadraj, Biggie durağı değişince kamerayı köşeye, kitaplığın yanına kaçırıyordu)
-  kitaplik: { pos: [600, -1500, 1550], target: [-1890, 520, 1300], w: 1410, kutuZ: [650, 2000], sabit: true },
+  kitaplik: { pos: [600, -1500, 1550], target: [-1890, 520, 1300], w: 1410, kutuZ: [650, 2000], sabit: true, dikey: { pos: [1050, -2050, 1400], target: [-1750, 520, 290] } },
   // v8.3 (kullanıcı: ilk tıklamada kutular görünür açıda): rafın önüne ~37° (önceki kadraj rafın yüzünü sıyırıyordu);
   // Biggie rafın balkon ucunda (kadrajın solu), diz çöküp kutu alırken bakış çizgisinin yanında
   // v8.5 (kullanıcı çizimi: kamera rafın sağ ve ön tarafından, alçaktan rafa bakıyor; bütün kutular görünür, Biggie

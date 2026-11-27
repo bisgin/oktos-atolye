@@ -379,13 +379,36 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
   }
   const noktaKat = root.querySelector('.oda-bust-noktalar');
   const noktalar = new Map();
+  const cekNoktalar = new Map();
   const nv = new THREE.Vector3(), nb = new THREE.Box3();
+  const cekmeceEtiket = (b, index, acik) => {
+    const adTr = index === 1 ? (acik ? 'Üst çekmeceyi kapat' : 'Üst çekmeceyi aç') : (acik ? 'Alt çekmeceyi kapat' : 'Alt çekmeceyi aç');
+    const adEn = index === 1 ? (acik ? 'Close top drawer' : 'Open top drawer') : (acik ? 'Close bottom drawer' : 'Open bottom drawer');
+    const metin = lang === 'en' ? adEn : adTr;
+    b.setAttribute('aria-label', metin);
+    b.title = metin;
+    b.setAttribute('aria-expanded', String(!!acik));
+  };
+  function cekmeceTikla(index) {
+    const r = story?.api?.portfolyo?.cekmeceDegistir?.(index, { sure: reduce ? 0 : 0.6 });
+    if (r) {
+      logla('cekmece', { index: r.index, acik: r.acik });
+      for (const [g, b] of cekNoktalar) if (g.userData.cekmece?.index === r.index) cekmeceEtiket(b, r.index, r.acik);
+    }
+    return r ?? null;
+  }
   function noktaKaresi() {
     if (!noktaKat || !story) return;
+    const pp = story.api?.portfolyo?.parcalar?.();
     const goster = story.focusedId === 'kitaplik' && !bust.aktif && !durakTw;
-    const bustler = goster ? (story.api?.portfolyo?.parcalar?.()?.eser ?? []).filter((o) => o.userData.parca?.bust) : [];
-    noktaKat.hidden = !bustler.length;
-    if (!bustler.length) return;
+    const bustler = goster ? (pp?.eser ?? []).filter((o) => o.userData.parca?.bust) : [];
+    const ceks = goster ? (pp?.cekmeceler ?? []) : [];
+    noktaKat.hidden = !(bustler.length || ceks.length);
+    if (!goster) {
+      for (const b of noktalar.values()) b.hidden = true;
+      for (const b of cekNoktalar.values()) b.hidden = true;
+      return;
+    }
     const rc = story.renderer.domElement.getBoundingClientRect(), hr = root.getBoundingClientRect();
     for (const o of bustler) {
       let b = noktalar.get(o);
@@ -406,11 +429,73 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
       b.hidden = !gor;
       if (gor) b.style.transform = `translate(${((nv.x * 0.5 + 0.5) * rc.width + rc.left - hr.left).toFixed(1)}px, ${((-nv.y * 0.5 + 0.5) * rc.height + rc.top - hr.top).toFixed(1)}px)`;
     }
+    for (const g of ceks) {
+      const c = g.userData.cekmece;
+      if (!c) continue;
+      let b = cekNoktalar.get(g);
+      if (!b) {
+        b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'oda-bust-nokta';
+        b.dataset.cekmece = String(c.index);
+        cekmeceEtiket(b, c.index, c.acik);
+        b.addEventListener('click', (ev) => { ev.stopPropagation(); cekmeceTikla(c.index); });
+        noktaKat.appendChild(b);
+        cekNoktalar.set(g, b);
+      } else {
+        cekmeceEtiket(b, c.index, c.acik);
+      }
+      nv.set(c.tutamacMerkez[0] + g.position.x, c.tutamacMerkez[1] + 150, c.tutamacMerkez[2]).project(story.camera);
+      const gor = nv.z < 1 && Math.abs(nv.x) < 0.98 && Math.abs(nv.y) < 0.98;
+      b.hidden = !gor;
+      if (gor) b.style.transform = `translate(${((nv.x * 0.5 + 0.5) * rc.width + rc.left - hr.left).toFixed(1)}px, ${((-nv.y * 0.5 + 0.5) * rc.height + rc.top - hr.top).toFixed(1)}px)`;
+    }
   }
   gsap.ticker.add(noktaKaresi);
 
   const ELIN_UST = 1750;
   const parcaRay = new THREE.Raycaster();
+  function cekmeceBul(x, y, { dokun = false } = {}) {
+    const ceks = story?.api?.portfolyo?.parcalar?.()?.cekmeceler ?? [];
+    if (!ceks.length || !story?.renderer) return null;
+    const el = story.renderer.domElement, rc = el.getBoundingClientRect();
+    if (!rc.width || !rc.height) return null;
+    parcaRay.setFromCamera(new THREE.Vector2(((x - rc.left) / rc.width) * 2 - 1, -((y - rc.top) / rc.height) * 2 + 1), story.camera);
+    let ortuMesafe = Infinity;
+    const armutObj = story.api?.portfolyo?.armut;
+    if (armutObj) {
+      const hits = [];
+      armutObj.traverse((m) => { if (m.isMesh && m.visible) THREE.Mesh.prototype.raycast.call(m, parcaRay, hits); });
+      for (const hit of hits) if (hit.distance < ortuMesafe) ortuMesafe = hit.distance;
+    }
+    const koltukObj = story.scene?.getObjectByName('koltuk');
+    if (koltukObj) {
+      const kh = parcaRay.intersectObject(koltukObj, true)[0];
+      if (kh && kh.distance < ortuMesafe) ortuMesafe = kh.distance;
+    }
+    const h = parcaRay.intersectObjects(ceks, true)[0];
+    if (h && h.distance < ortuMesafe) {
+      let o = h.object;
+      while (o && !o.userData.cekmece) o = o.parent;
+      if (o) return o;
+    }
+    if (!dokun) return null;
+    let enYakin = null, enUzak = 24; // dokunmatik: ≥ 44 px vuruş hedefi
+    for (const g of ceks) {
+      const c = g.userData.cekmece;
+      if (!c) continue;
+      nv.set(c.tutamacMerkez[0] + g.position.x, c.tutamacMerkez[1], c.tutamacMerkez[2]);
+      const dKam = story.camera.position.distanceTo(nv);
+      if (dKam >= ortuMesafe) continue;
+      nv.project(story.camera);
+      if (nv.z >= 1) continue;
+      const sx = (nv.x * 0.5 + 0.5) * rc.width + rc.left;
+      const sy = (-nv.y * 0.5 + 0.5) * rc.height + rc.top;
+      const d = Math.hypot(x - sx, y - sy);
+      if (d <= enUzak) { enUzak = d; enYakin = g; }
+    }
+    return enYakin;
+  }
   function parcaBul(x, y) {
     const pp = story?.api?.portfolyo?.parcalar?.();
     if (!pp) return null;
@@ -530,8 +615,20 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
         else if (!sm.autoUpdate) sm.autoUpdate = true;
       });
       const host = s.renderer?.domElement?.parentElement;
-      let asagi = null;
-      host?.addEventListener('pointerdown', (e) => { asagi = [e.clientX, e.clientY]; });
+      let asagi = null, cekAsagi = null;
+      host?.addEventListener('pointerdown', (e) => { asagi = [e.clientX, e.clientY]; cekAsagi = [e.clientX, e.clientY]; }, true);
+      host?.addEventListener('pointerup', (e) => {
+        const ref = cekAsagi;
+        cekAsagi = null;
+        if (!ref || Math.hypot(e.clientX - ref[0], e.clientY - ref[1]) > 8) return;
+        if (KS.aktif || bust.aktif) return;
+        const cek = cekmeceBul(e.clientX, e.clientY, { dokun: e.pointerType === 'touch' });
+        if (cek) {
+          panB = null;
+          e.stopPropagation();
+          cekmeceTikla(cek.userData.cekmece.index);
+        }
+      }, true);
       monitor = odaMonitoru(s.scene, { reduce });
       const bak = s.debug?.look;
       if (bak && s.camera.aspect < 0.9) Object.assign(bak, YERLER.PORTRE_BAKIS ?? {});
@@ -544,13 +641,17 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
         if (Math.abs(e.clientX - panB.x) > 12) kaydirIpucu?.classList.add('gizli');
       });
       host?.addEventListener('pointerup', () => { panB = null; });
-      host?.addEventListener('pointercancel', () => { panB = null; });
+      host?.addEventListener('pointercancel', () => { panB = null; cekAsagi = null; });
       kaydirIpucu = s.camera.aspect < 0.9 && !reduce ? (() => { const el = document.createElement('p'); el.className = 'oda-kaydir'; el.textContent = t('oda.kaydir'); root.appendChild(el); return el; })() : null;
       let ipT = 0, ipDokun = null;
       const rafta = () => s.focusedId === 'oyunlar' || !!KS.aktif;
       host?.addEventListener('pointermove', (e) => {
         if (e.pointerType === 'touch' || !kutuP) return;
-        if (!rafta()) { if (kutuP.ipucuNo !== null) kutuP.ipucu(null); return; }
+        if (!rafta()) {
+          if (kutuP.ipucuNo !== null) kutuP.ipucu(null);
+          host.style.cursor = !bust.aktif && cekmeceBul(e.clientX, e.clientY) ? 'pointer' : '';
+          return;
+        }
         const hr = root.getBoundingClientRect(), x = e.clientX - hr.left, y = e.clientY - hr.top;
         if (performance.now() - ipT < 50) { if (kutuP.ipucuNo !== null) kutuP.ipucu(kutuP.ipucuNo, x, y); return; }
         ipT = performance.now();
@@ -631,6 +732,7 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
       if (tur === 'bust') { const b = pp.eser.filter((o) => o.userData.parca?.bust)[i]; if (b) { bustAl(b); return true; } }
       return false;
     },
+    cekmece: (i = 0) => cekmeceTikla(i),
     get monitor() { return monitor; },
     get bust() { return bust.aktif ? { ad: bust.aktif.eser.id, durum: 'panel' } : null; },
     kutuOk: (yon) => kutuCevir(yon > 0 ? 1 : -1),

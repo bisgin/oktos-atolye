@@ -141,6 +141,7 @@ function odayiUzat(kok, scene) {
 
 export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   P_ = P;
+  const reduce = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches || /[?&]mod=still/.test(globalThis.location?.search ?? '');
   await initCSG();
   const pilot = options.pilot ? await pilotYukle() : null;
   const kabuk = !pilot; // gri kutu oda kabuğu (pilotta GLB'den gelir)
@@ -533,7 +534,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     // v8.5: odayı süpürür (core/oda-robot.js: rota, engeller, yan fırça, altındaki kırmızı ışık robotla gezer)
     if (pilot.esya.supurge) {
       place(pilot.esya.supurge, [OLCU.ROBOT.x, OLCU.ROBOT.y, 0, OLCU.ROBOT.rz]);
-      robot = robotSurucu(pilot.esya.supurge, scene, { reduce: !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches || /[?&]mod=still/.test(globalThis.location?.search ?? '') });
+      robot = robotSurucu(pilot.esya.supurge, scene, { reduce });
       for (const ad of ['supurge_led_sari', 'supurge_led_mavi']) {
         const m = pilot.esya.supurge.getObjectByName(ad);
         if (!m?.isMesh) continue;
@@ -622,7 +623,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   // ---- portfolyo köşesi (2026-11-03, çatı katından taşındı; core/oda-portfolyo.js): sol duvarda kitaplık ve kara tahta
   // (hakkımda); sağ duvarda 55" ekran (süreç), altında kutu oyunu rafı, önünde kilim; buzdolabının önünde çöp. Burada
   // yalnız iskelet (görünmez hacimler, işaretçi yerleri); eşyalar sahne hazır olunca api.portfolyo.yukle() ile ----
-  const port = options.portfolyo ? portfolyoIskelet(scene, { lang, hafif }) : { nesne: {}, yerler: {}, ekran: null, update() {}, doldur: async () => null };
+  const port = options.portfolyo ? portfolyoIskelet(scene, { lang, reduce, hafif }) : { nesne: {}, yerler: {}, ekran: null, update() {}, doldur: async () => null };
 
   // ---- yakın planda ürünü sürükleyerek çevirme (oda-panel sürüklemeyi verir); sahne yerine göre ----
   // dik: yuva kendi dikey ekseninde ±40°; duvar: çerçeve döndükçe duvardan ayrılır (yarı eni × |sin| + 8 mm, gömülmesin).
@@ -756,7 +757,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     },
     // Portfolyo köşesi: TV denetçisi (core/cati-ekran.js; kart adım listesini buradan sürer) ve Biggie'nin işaretçisiz
     // durakları için nesneler (sunum tıklamayı bunlarla yakalar): buzdolabi, cop (userData.agiz: elmanın düşeceği yer), masa
-    portfolyo: { get ekran() { return port.ekran; }, yukle: (derle) => port.doldur(derle).then((r) => { kadraj.yenile(); return r; }), get dolu() { return !!port.dolu; }, parcalar: () => port.parcalar?.() ?? null, get armut() { return port.armut ?? null; }, get cekmeceler() { return port.cekmeceler ?? []; }, cekmece: (i, acik, o) => port.cekmece?.(i, acik, o) ?? null },
+    portfolyo: { get ekran() { return port.ekran; }, yukle: (derle) => port.doldur(derle).then((r) => { kadraj.yenile(); return r; }), get dolu() { return !!port.dolu; }, parcalar: () => port.parcalar?.() ?? null, get armut() { return port.armut ?? null; }, get cekmeceler() { return port.cekmeceler ?? []; }, cekmece: (i, acik, o) => port.cekmece?.(i, acik, o) ?? null, cekmeceDegistir: (i, o) => port.cekmeceDegistir?.(i, o) ?? null },
     nesne: (id) => (id === 'cop' ? port.nesne.cop : istasyonNesne(id)) ?? slots[id]?.host ?? null,
     // v8.5: robot süpürgenin sürücüsü (core/oda-robot.js; sunum Biggie'yi bağlar, Biggie'nin yolu robotun yerini engel sayar)
     get robot() { return robot; },
