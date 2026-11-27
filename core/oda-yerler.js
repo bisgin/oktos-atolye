@@ -24,16 +24,17 @@ export const yuvaBul = (id) => ZONES.find((z) => z.id === id) ?? ZONES.find((z) 
 
 // Ürün yerleri: [x, y, z(taban), dönüş z]
 export const A = {
-  pedestal: [PEDESTAL.x, PEDESTAL.y, 0, 0], // çekmeceli dolap (üst çekmece −y yönünde açılır)
-  tepsi: [PEDESTAL.x + 90, PEDESTAL.y + 210, PEDESTAL.h, 0], // dolabın üstünde, arkada, spot lambanın başının altında (dekor)
-  pencup: [-1400, 1520, 740, 0],      // monitörün solunda (önceki yerde kalemler monitörün içine giriyordu)
-  keyboard: [-1015, 1320, 740, 0.02], // v8.2: yaz klibinin parmak uçlarının altında (ölçüm: uçların ortası x −1003, y 1315)
-  monitor: [MONITOR.x, MONITOR.y, 740, 0], // klavyenin arkasında (pilotta gerçekçi monitör)
-  kartvizit: [-1385, 1395, 740, -0.22], // kalemliğin önü, kameraya hafif dönük
-  clickers: [-760, 1235, 743, -0.35], // anahtarlık clicker: klavyenin önünde, mousepad'in üstünde (tuş setiyle aynı tasarım)
-  modem: [-1110, 1690, 1328, 0.05],   // alt rafın solu (raflar masanın sağ yarısında: sol üst duvar başlığa kalır)
-  qrHolder: [-950, 1700, 1328, -0.1],
-  plakalar: [-760, 1690, 1328, 0],    // raf yuvası açıkken alt rafın ortasında tek diorama plakası (seçili; 2026-11-02)
+  pedestal: [PEDESTAL.x, PEDESTAL.y, 0, 0], // çekmeceli dolap (Faz 2'de sahneden kalktı; test uyumu için veri kalır)
+  tepsi: [-1445, 1260, 740, 0],         // uzatılmış masada: eğik eski monitör ile mousepad arası
+  pencup: [-330, 1370, 740, 0],         // sağ kavisli monitör ve mousepad'in sağında
+  keyboard: [-1015, 1320, 740, 0.02],   // v8.2: yaz klibinin parmak uçlarının altında (ölçüm: uçların ortası x −1003, y 1315)
+  monitor: [MONITOR.x, MONITOR.y, 740, 0],
+  monitorEski: [-1795, 1445, 740, 0.6981], // Faz 2: eski 24" monitör sol uzantıda ~40° odaya dönük
+  kartvizit: [-335, 1215, 740, -0.25],  // masanın sağ önünde, kameraya hafif dönük
+  clickers: [-760, 1235, 743, -0.35],   // v8 uyumu (Faz 2'de sahneye eklenmez)
+  modem: [-1110, 1690, 1448, 0.05],     // yükseltilmiş alt raf (1420 + 28)
+  qrHolder: [-950, 1700, 1448, -0.1],
+  plakalar: [-760, 1690, 1448, 0],      // yükseltilmiş alt rafın ortası
   sign: [800, 1800, 2320, 0],         // balkon kapısının üstü (duvar yüzü, plakanın alt kenarı)
   sillL: [100, 1655, 850, 0],         // sol pencere kenarı (arkasında tül: saksı ona değmesin)
   sillR: [1500, 1655, 850, 0],        // sağ pencere kenarı
@@ -122,9 +123,8 @@ export const PORTRE_BAKIS = { min: -0.62, max: 0.62 };
 // kamera kuralı: göz yüksekliği, oda içi, oda dışı piksel 0, Biggie odağı örtmez). w: telefonda sığacak genişlik.
 // sabit: hesaplanmaz, verilen kadraj (masa: kullanıcının tarifi).
 export const FOCUS = {
-  // Kitaplık: v7: kadraj yalnız gözlerin bandı (z 650–2000; altı çekmece, üstü tepe)
-  // v8.3: sabit (hesaplanan kadraj, Biggie durağı değişince kamerayı köşeye, kitaplığın yanına kaçırıyordu)
-  kitaplik: { pos: [600, -1500, 1550], target: [-1890, 520, 1300], w: 1410, kutuZ: [650, 2000], sabit: true, dikey: { pos: [1050, -2050, 1400], target: [-1750, 520, 290] } },
+  // Faz 2: Kitaplık ("Çalışmalarım") cepheden hafif yüksek açı; kitaplık + uzatılmış masa + yükseltilmiş arka duvar rafları birlikte
+  kitaplik: { pos: [400, -1800, 1550], target: [-1150, 1050, 1100], w: 2200, kutuZ: [650, 2000], sabit: true, dikey: { pos: [1280, -3200, 1560], target: [-1180, 1060, 270] } },
   // v8.3 (kullanıcı: ilk tıklamada kutular görünür açıda): rafın önüne ~37° (önceki kadraj rafın yüzünü sıyırıyordu);
   // Biggie rafın balkon ucunda (kadrajın solu), diz çöküp kutu alırken bakış çizgisinin yanında
   // v8.5 (kullanıcı çizimi: kamera rafın sağ ve ön tarafından, alçaktan rafa bakıyor; bütün kutular görünür, Biggie
@@ -132,15 +132,13 @@ export const FOCUS = {
   // kartın sağında, rafın üstü (kutunun konacağı yer) ve üç göz birlikte. Kutu açılınca da bu kadraj (Biggie kıpırdamaz)
   oyunlar: { pos: [600, -1650, 1000], target: [1680, -20, 430], w: 1500, sabit: true, dikey: { pos: [500, -2300, 1250], target: [1700, -150, 380] } },
   ekran: { pos: [-900, -1900, 1600], target: [2075, -250, 1253], w: 2169 },
-  // Armut (Hakkımda): TV tarafından, odanın içinden (v8: oda önde kapalı, köşedeki armuda da göz yüksekliğinden bakılır)
-  armut: { pos: [300, -1700, 1550], target: [-1380, -560, 600], w: 1400 },
+  // Armut (Hakkımda): Faz 2'de oda-sunum.js Biggie'yi canlı takip eder; sabit değer yedektir
+  armut: { pos: [300, -1700, 1550], target: [-960, 812, 1080], w: 1400, sabit: true },
   // dikey (v8b): telefonda hesaplanan kadraj Biggie'yi ekranı dolduracak yakınlıkta veriyordu; odanın ortasından,
   // Biggie ve açık buzdolabı birlikte ekranın üst yarısında (kart altta)
   buzdolabi: { pos: [-1641, -1452, 1568], target: [1700, 850, 700], w: 1439, dikey: { pos: [-450, -1500, 1650], target: [1400, 600, 650] } },
-  // Masa (v8, kullanıcı: masanın ~1,3 m (iki adım) sağında, göz yüksekliğinde; bütün masa ve çalışan Biggie)
-  // dikey (telefon): masanın sağ önünden çapraz (yandan bütün masa dar ekrana ancak duvarın dışından sığıyordu)
-  // v8.2 (kullanıcı): bir adım sola ve daha çapraz: monitörün ekranı okunur (video), Biggie ekranın önünü örtmez
-  masa: { pos: [520, 380, 1600], target: [-950, 1450, 950], w: 1900, sabit: true, dikey: { pos: [450, -450, 1600], target: [-950, 1350, 950] } },
+  // Masa (Faz 2): uzatılmış 1810 mm masa, iki kavisli + bir eğik monitör, 900x400 mousepad, siyah klavye ve mat lila fare
+  masa: { pos: [0, -450, 1580], target: [-1140, 1460, 960], w: 2100, sabit: true, dikey: { pos: [250, -1050, 1540], target: [-1150, 1440, 880] } },
 };
 
 // ---- Biggie'li sunumun durakları (senaryo: C:\Oktos\calisma\oktos-dijital-site\senaryo\biggie-sunum.md, "Durak

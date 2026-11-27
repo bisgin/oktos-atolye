@@ -202,9 +202,90 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
     g.userData.kaydi = true;
   }
 
-  // ---- kamera geçişi ----
+  // ---- kamera geçişi + Faz 2 Hakkımda canlı Biggie takibi ----
   const V = () => new THREE.Vector3();
-  let durakTw = null, aktifDurak = null;
+  const hkKafa = new THREE.Vector3(), hkKalca = new THREE.Vector3(), hkPos = new THREE.Vector3(), hkTgt = new THREE.Vector3();
+  const H_SINIR = { min: [OLCU.ROOM.x0 + 180, -4300, 350], max: [OLCU.ROOM.x1 - 180, OLCU.ROOM.y1 - 180, OLCU.ROOM.h - 180] };
+  const ENGEL_KUTU = [
+    [OLCU.DESK.x0 - 40, OLCU.DESK.x1 + 40, OLCU.DESK.y0 - 40, OLCU.DESK.y1 + 40, 0, 1280],
+    [OLCU.ROOM.x0, OLCU.ROOM.x0 + 420, PORTF.PORT.kitaplik.y - 580, PORTF.PORT.kitaplik.y + 580, 0, 2360],
+    [OLCU.FRIDGE.x - OLCU.FRIDGE.d / 2 - 40, OLCU.ROOM.x1, OLCU.FRIDGE.y - OLCU.FRIDGE.w / 2 - 40, OLCU.FRIDGE.y + OLCU.FRIDGE.w / 2 + 40, 0, OLCU.FRIDGE.h + 40],
+    [OLCU.ROOM.x1 - 430, OLCU.ROOM.x1, PORTF.PORT.oyunRafi.y - 600, PORTF.PORT.oyunRafi.y + 600, 0, 460],
+  ];
+  const kutuIci = (p, [x0, x1, y0, y1, z0, z1], m = 110) =>
+    p[0] > x0 - m && p[0] < x1 + m && p[1] > y0 - m && p[1] < y1 + m && p[2] > z0 - m && p[2] < z1 + m;
+  function kutuKesisir(a, b, [x0, x1, y0, y1, z0, z1]) {
+    let t0 = 0, t1 = 1;
+    const bs = [[x0, x1], [y0, y1], [z0, z1]];
+    for (let i = 0; i < 3; i++) {
+      const d = b[i] - a[i];
+      if (Math.abs(d) < 1e-6) { if (a[i] < bs[i][0] || a[i] > bs[i][1]) return false; continue; }
+      let u0 = (bs[i][0] - a[i]) / d, u1 = (bs[i][1] - a[i]) / d;
+      if (u0 > u1) [u0, u1] = [u1, u0];
+      t0 = Math.max(t0, u0); t1 = Math.min(t1, u1);
+      if (t0 > t1) return false;
+    }
+    return t1 >= 0.02 && t0 <= 0.96;
+  }
+  const kenetSinir = (p) => [
+    Math.min(H_SINIR.max[0], Math.max(H_SINIR.min[0], p[0])),
+    Math.min(H_SINIR.max[1], Math.max(H_SINIR.min[1], p[1])),
+    Math.min(H_SINIR.max[2], Math.max(H_SINIR.min[2], p[2])),
+  ];
+
+  let durakTw = null, aktifDurak = null, hakkimdaTakip = false, takipAci = 0;
+  function biggieKadraj() {
+    if (!karakter || !story || karakter.durum.yer === 'ust') return story?.shotOf?.('armut') ?? { pos: [300, -1700, 1550], target: [-960, 812, 1080] };
+    karakter.kafaUstu(hkKafa);
+    const head = [hkKafa.x, hkKafa.y, hkKafa.z - 260];
+    const baseTgt = [head[0], head[1], Math.max(520, head[2] - 55)];
+    const psi = karakter.durum.psi, fx = Math.sin(psi), fy = -Math.cos(psi);
+    const cam = story.camera, fov = cam?.fov || 55, aspect = cam?.aspect || (1440 / 846);
+    const side = root.dataset.panel === 'side' && aspect >= 0.9;
+    const tv = Math.tan((fov * Math.PI) / 360);
+    const D = portre() ? 1560 : 1240;
+    const camZ = Math.min(1750, Math.max(900, head[2] + 95));
+    const adaylar = [0, 0.45, -0.45, 0.85, -0.85, 1.05, -1.05, 1.35, -1.35, 1.7, -1.7];
+    let enIyi = null, enAzMaliyet = Infinity, secilenDa = 0;
+
+    for (const da of adaylar) {
+      const ca = Math.cos(da), sa = Math.sin(da);
+      const dx = fx * ca - fy * sa, dy = fx * sa + fy * ca;
+      let pos = [baseTgt[0] + dx * D, baseTgt[1] + dy * D, camZ];
+      let tgt = [...baseTgt];
+      const dv = [pos[0] - tgt[0], pos[1] - tgt[1], pos[2] - tgt[2]];
+      const L = Math.hypot(...dv) || 1;
+      const dn = dv.map((x) => x / L);
+      const halfH = L * tv;
+      if (side) {
+        const rx = -dn[1], ry = dn[0], rl = Math.hypot(rx, ry) || 1;
+        const s = -0.16 * 2 * halfH * aspect;
+        pos[0] += (rx / rl) * s; pos[1] += (ry / rl) * s;
+        tgt[0] += (rx / rl) * s; tgt[1] += (ry / rl) * s;
+      } else {
+        let ux = -dn[0] * dn[2], uy = -dn[1] * dn[2], uz = 1 - dn[2] * dn[2];
+        const ul = Math.hypot(ux, uy, uz) || 1;
+        ux /= ul; uy /= ul; uz /= ul;
+        tgt[0] += ux * (-0.48 * halfH); tgt[1] += uy * (-0.48 * halfH); tgt[2] += uz * (-0.48 * halfH);
+      }
+      const clamped = kenetSinir(pos);
+      const sinirTas = Math.hypot(pos[0] - clamped[0], pos[1] - clamped[1], pos[2] - clamped[2]);
+      let engel = 0;
+      for (const k of ENGEL_KUTU) {
+        if (kutuIci(clamped, k, 110) || kutuKesisir(clamped, head, k)) { engel = 100; break; }
+      }
+      const histerezis = Math.abs(da - takipAci) < 0.35 ? -0.25 : 0;
+      const maliyet = engel + Math.abs(da) + sinirTas * 0.015 + histerezis;
+      if (maliyet < enAzMaliyet) {
+        enAzMaliyet = maliyet;
+        enIyi = { pos: clamped, target: tgt };
+        secilenDa = da;
+      }
+    }
+    takipAci = secilenDa;
+    return enIyi;
+  }
+
   function kameraUc(son, sureSn) {
     if (!story?.driven) story?.drive(true);
     const bas = story.view(), o = { u: 0 };
@@ -212,6 +293,16 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
     durakTw = gsap.to(o, {
       u: 1, duration: reduce ? 0.01 : sureSn, ease: 'power2.inOut',
       onUpdate: () => { const f = (a, b) => a.map((x, i) => x + (b[i] - x) * o.u); story.setView(f(bas.pos, son.pos), f(bas.target, son.target)); },
+      onComplete: () => { durakTw = null; },
+    });
+  }
+  function kameraUcCanli(sonFn, sureSn) {
+    if (!story?.driven) story?.drive(true);
+    const bas = story.view(), o = { u: 0 };
+    durakTw?.kill();
+    durakTw = gsap.to(o, {
+      u: 1, duration: reduce ? 0.01 : sureSn, ease: 'power2.inOut',
+      onUpdate: () => { const son = sonFn(); const f = (a, b) => a.map((x, i) => x + (b[i] - x) * o.u); story.setView(f(bas.pos, son.pos), f(bas.target, son.target)); },
       onComplete: () => { durakTw = null; },
     });
   }
@@ -543,10 +634,12 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
     if (bust.aktif) bustKapat();
     if (id !== 'oyunlar' && KS.aktif) kutuGeri();
     aktifDurak = id;
+    hakkimdaTakip = id === 'armut';
     if (!story.driven) story.drive(true);
     story.focusTo(id);
     root.classList.add('sunum-durakta');
-    kameraUc(story.shotOf(id), AYAR.durakUcus);
+    if (hakkimdaTakip) kameraUcCanli(biggieKadraj, 1.0);
+    else kameraUc(story.shotOf(id), id === 'kitaplik' ? 1.2 : AYAR.durakUcus);
     logla('sec', { id });
     monitorGuncelle();
     return true;
@@ -557,6 +650,7 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
     if (KS.aktif) { kutuGeri(); logla('geri', { kutu: true }); return; }
     if (kutuP?.acik) kutuP.kapat();
     aktifDurak = null;
+    hakkimdaTakip = false;
     story.blur();
     root.classList.remove('sunum-durakta');
     if (!story.driven) story.drive(true);
@@ -566,7 +660,7 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
   }
   function monitorGuncelle() {
     if (!monitor) return;
-    const ac = aktifDurak === 'masa' || masada;
+    const ac = aktifDurak === 'masa' || aktifDurak === 'kitaplik' || masada;
     if (ac && !monitor.oynuyor) { const d = monitor.basla(); if (d) logla('monitor-basla', { tasarim: d }); }
     else if (!ac && monitor.oynuyor) { monitor.dur(); logla('monitor-dur'); }
   }
@@ -607,8 +701,25 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
       s.api?.kameraBagla?.(s.camera, root);
       kutuP = kutuPaneli(root, { t, lang, onOnceki: () => kutuCevir(-1), onSonraki: () => kutuCevir(1), onGeri: () => kutuGeri() });
       let gk = 0;
-      gsap.ticker.add(() => {
+      gsap.ticker.add((_, dms) => {
         kutuKaresi();
+        if (karakter && s.api?.hakkimdaGuncelle && karakter.durum.yer !== 'ust') {
+          karakter.kafaUstu(hkKafa);
+          karakter.kalcaNoktasi(hkKalca);
+          s.api.hakkimdaGuncelle(hkKalca.x, hkKalca.y, Math.max(0, hkKalca.z - 620), hkKafa);
+        }
+        if (hakkimdaTakip && !durakTw && aktifDurak === 'armut' && s.focusedId === 'armut' && s.driven) {
+          const hedef = biggieKadraj();
+          if (reduce) s.setView(hedef.pos, hedef.target);
+          else {
+            const dt = Math.min(0.1, (dms || 16) / 1000), k = 1 - Math.exp(-5.0 * dt);
+            const v = s.view();
+            hkPos.fromArray(v.pos).lerp(kv.fromArray(hedef.pos), k);
+            const np = hkPos.toArray();
+            hkTgt.fromArray(v.target).lerp(kv.fromArray(hedef.target), k);
+            s.setView(np, hkTgt.toArray());
+          }
+        }
         const sm = s.renderer?.shadowMap;
         if (!sm?.enabled) return;
         if (s.camera.aspect < 0.9 && s.focusedId) { sm.autoUpdate = false; if ((gk++ & 1) === 0) sm.needsUpdate = true; }
@@ -742,6 +853,8 @@ export function odaSunumu(root, { t, giris = 'dans', reduce = false, lang = 'tr'
     get kutuPanel() { return kutuP; },
     armutZorla: (u) => karakter?.armutZorla?.(u),
     get armut() { return karakter?.armut ?? null; },
+    get hakkimdaTakip() { return hakkimdaTakip; },
+    biggieKadraj,
     kameraUc: (k, sn = 1) => kameraUc(k, sn),
   };
 }

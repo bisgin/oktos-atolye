@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { karakterOlustur, AYAR } from '../core/oda-karakter.js';
 import { OLCU } from '../core/oda-olcu.js';
 import { ENGEL, PORT, kitaplikCekmeceleri, portfolyoIskelet } from '../core/oda-portfolyo.js';
-import { BIGGIE_DURAK } from '../core/oda-yerler.js';
+import { A, BIGGIE_DURAK, FOCUS } from '../core/oda-yerler.js';
 import { robotSurucu, rotaPayi, ROTA, ROBOT_R } from '../core/oda-robot.js';
 import { ESERLER } from '../core/cati-veri.js';
 import { armut as armutModel } from '../core/cati-esya.js';
@@ -851,6 +851,61 @@ async function faz1cCekmece() {
   }
 }
 
+async function faz2MasaVeKamera() {
+  grup = 'Faz 2: masa sahnesi ve kamera';
+  const { ROOM, DESK, SHELF, MAT, SKIRTING } = OLCU;
+  kontrol('masa sola -2060 mm uzatıldı (1810 × 680 mm), süpürgelik ve kitaplıktan ayrı',
+    DESK.x0 === -2060 && DESK.x1 - DESK.x0 === 1810 && DESK.x0 > ROOM.x0 + SKIRTING.t && DESK.y0 > PORT.kitaplik.y + PORT.kitaplik.en / 2,
+    { x0: DESK.x0, w: DESK.x1 - DESK.x0, y0: DESK.y0 });
+
+  const mpX0 = MAT.x - MAT.w / 2, mpX1 = MAT.x + MAT.w / 2, mpY0 = MAT.y - MAT.d / 2, mpY1 = MAT.y + MAT.d / 2;
+  kontrol('geniş mousepad ≥ 900 × 400 mm ve klavye + fareyi kapsıyor',
+    MAT.w >= 900 && MAT.d >= 400
+    && A.keyboard[0] > mpX0 + 100 && A.keyboard[0] < mpX1 - 100 && A.keyboard[1] > mpY0 + 50 && A.keyboard[1] < mpY1 - 50
+    && -622 > mpX0 + 50 && -622 < mpX1 - 50 && 1228 > mpY0 + 30 && 1228 < mpY1 - 30,
+    { MAT, kb: A.keyboard });
+
+  const monUstZ = DESK.top + 115 + 356;
+  const altKonsolZ = SHELF.z[0] - 110;
+  kontrol(`yükseltilmiş raflar (z=${SHELF.z[0]}) kavisli monitörlerin üstünden (${monUstZ} mm) ≥ 80 mm yukarıda`,
+    SHELF.z[0] >= 1400 && altKonsolZ - monUstZ >= 80, { altKonsolZ, monUstZ, pay: altKonsolZ - monUstZ });
+
+  kontrol('eski 24" monitör masanın uzatılan sol ucunda (~35–48° içe dönük)',
+    A.monitorEski[0] >= DESK.x0 + 200 && A.monitorEski[0] <= -1650 && A.monitorEski[1] >= DESK.y0 + 250 && A.monitorEski[1] <= DESK.y1 - 250
+    && A.monitorEski[3] >= 0.55 && A.monitorEski[3] <= 0.85, A.monitorEski);
+
+  // Dual curved monitors seam alignment (exact math matching oda-sahne.js)
+  const R = 1500, w = 610, alpha = (w / 2) / R, xMid = MAT.x, yArc = 1690;
+  const dx = R * Math.sin(alpha), dy = R * (1 - Math.cos(alpha));
+  const localToWorld = (px, py, rz, lx, ly) => [px + lx * Math.cos(rz) - ly * Math.sin(rz), py + lx * Math.sin(rz) + ly * Math.cos(rz)];
+  const solR = localToWorld(xMid - dx, yArc - dy, alpha, R * Math.sin(alpha), -R + R * Math.cos(alpha));
+  const sagL = localToWorld(xMid + dx, yArc - dy, -alpha, -R * Math.sin(alpha), -R + R * Math.cos(alpha));
+  const seamGap = Math.hypot(solR[0] - sagL[0], solR[1] - sagL[1]);
+  const biggieBasY = 900; // otururken başın en ileri y konumu
+  kontrol('iki siyah kavisli monitör kenar-kenara kesintisiz içbükey yayda, Biggie başıyla çarpışmaz',
+    seamGap < 0.5 && Math.min(yArc - R * (1 - Math.cos(2 * alpha)) - biggieBasY) > 550,
+    { seamGap: +seamGap.toFixed(4), frontY: Math.round(yArc - R * (1 - Math.cos(2 * alpha))) });
+
+  kontrol('kitaplık (Çalışmalarım) cepheden masa + raf + kitaplık kadrajı ve dikey (390×844) tanımlı',
+    FOCUS.kitaplik.sabit === true && FOCUS.kitaplik.target[0] > -1500 && FOCUS.kitaplik.pos[1] < -1400 && !!FOCUS.kitaplik.dikey,
+    FOCUS.kitaplik);
+
+  // Hakkımda dinamik kafa takibi: Biggie hareket edince kafaUstu koordinatı güncellenir, program akışı kesilmez
+  {
+    const s = kur({ zorla: 'merdiven', sunum: true, ek: true }), { k, D, oda } = s;
+    k.sunumAyar({ engel: ENGEL, parcalar: () => oda.parcalar, armut: oda.armutObj });
+    D.yanEylemKuyruk.push('kitaplik:bust');
+    k.masayaKoy();
+    const k0 = k.kafaUstu(new THREE.Vector3()).clone();
+    D.masaBitir();
+    await s.kadar(() => k.aktifEylem?.eylem === 'kitaplik', 20);
+    const k1 = k.kafaUstu(new THREE.Vector3()).clone();
+    kontrol('Biggie otonom yürürken kafaUstu dinamik güncellenir (≥ 300 mm) ve program kesilmez',
+      k0.distanceTo(k1) >= 300 && k.aktifEylem?.eylem === 'kitaplik',
+      { k0: k0.toArray().map(Math.round), k1: k1.toArray().map(Math.round), fark: Math.round(k0.distanceTo(k1)) });
+  }
+}
+
 // ---- çalıştır ----
 function goster(o) {
   document.getElementById('ozet').textContent = `${o.kaldi ? 'KALDI' : 'GEÇTİ'}: ${o.gecti} geçti, ${o.kaldi} kaldı (${o.sn} sn)`;
@@ -878,7 +933,7 @@ async function calistir() {
   const geri = tohumla(20261020), t0 = performance.now();
   try {
     bilgi = await glbBilgi();
-    const senaryo = [() => inisMasa('merdiven'), () => inisMasa('ip'), kenarDonme, iptal, () => kalkOtur('otur'), () => kalkOtur('otur2'), azalt, sozlesme7, yolV8, duraklarV85, kutuDiz85, robotV85, faz1bOzellikler, faz1cCekmece, otonomProgram];
+    const senaryo = [() => inisMasa('merdiven'), () => inisMasa('ip'), kenarDonme, iptal, () => kalkOtur('otur'), () => kalkOtur('otur2'), azalt, sozlesme7, yolV8, duraklarV85, kutuDiz85, robotV85, faz1bOzellikler, faz1cCekmece, otonomProgram, faz2MasaVeKamera];
     for (const f of senaryo) {
       try { await f(); } catch (e) { kontrol('beklenmeyen hata', false, e?.stack ?? String(e)); }
     }

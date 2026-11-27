@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { initCSG } from './csg.js';
 import { ZONES, GORUNEN, A, RAF_KAY, SHOTS, LOOK, FOCUS, LIGHTS, fitShot, BIGGIE_DURAK, FOV } from './oda-yerler.js';
-import { DEKOR, dekorModeli, urunleri, urunModeli, binModel, vaseModel, OZEL_TUSLAR } from './oda-urunler.js';
+import { DEKOR, dekorModeli, urunleri, urunModeli, binModel, vaseModel } from './oda-urunler.js';
 import { OLCU, toSun, ON_DUVAR } from './oda-olcu.js';
 import { portfolyoIskelet } from './oda-portfolyo.js';
 import { kadrajAraci } from './oda-kadraj.js';
@@ -18,7 +18,7 @@ import { robotSurucu } from './oda-robot.js';
 import { PORTFOLYO_DURAK } from './story-data.js';
 
 const TAU = Math.PI * 2;
-const { ROOM, GLASS, BALCONY, DESK, SILL, SHELF, PEDESTAL, FRIDGE } = OLCU; // GLASS: pencere | kapı | pencere
+const { ROOM, GLASS, BALCONY, DESK, SILL, SHELF, FRIDGE } = OLCU; // GLASS: pencere | kapı | pencere
 const FRAME = { w: 680, h: 520 };      // sağ duvarda, buzdolabının üstünde cüce savaşçı yapbozu
 const FRAME_K = { w: 512, h: 400 };    // sol duvarda rölyef çerçevesi (önceki 320 × 250'nin 1,6 katı)
 const yieldMain = () => globalThis.scheduler?.yield?.() ?? new Promise((r) => setTimeout(r, 0));
@@ -245,16 +245,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     box(SHELF.w, SHELF.d, SHELF.t, SHELF.x, SHELF.y, z, M.shelf, { r: 3 });
     for (const x of SHELF.brackets) box(14, 200, 110, x, SHELF.y + 10, z - 110, M.metal, { r: 1 });
   }
-  box(240, 170, 110, -480, 1700, 1718, M.dark, { r: 4 }); // üst rafta kutu (dekor)
-  // Lamba: duvar köşesinde, dolabın üstünde dik ve uzun; spot başı masaya bakar
-  const lamba = place(P.lamp({ a1: 0, l1: 640, a2: 1.45, l2: 240, tilt: -0.5 }), [PEDESTAL.x - PEDESTAL.w / 2 + 85, ROOM.y1 - 95, PEDESTAL.h, -0.24]);
-  if (pilot) { // Spot lamba altındaki tepsiye yanar: kart anahtarlıkların epoksisi parlar, loş köşede renkler canlı (yalnız canlı eşyalar)
-    lamba.updateWorldMatrix(true, false);
-    const spot = new THREE.SpotLight(0xffe2b0, 0.9, 0, 0.3, 0.55, 0);
-    spot.position.copy(lamba.localToWorld(lamba.userData.spot.pos.clone()));
-    spot.target.position.set(A.tepsi[0], A.tepsi[1], A.tepsi[2]);
-    scene.add(spot, spot.target);
-  }
+  box(240, 170, 110, -480, 1700, SHELF.z[1] + SHELF.t, M.dark, { r: 4 }); // üst rafta kutu (dekor)
 
   // ---- dekor ve ürün yuvaları ----
   // Her sahne yerinde dekor durur (DEKOR: eski durağın ilk şablonu, tıklanmaz). Görünen bir yuvanın yerindeyse
@@ -319,30 +310,24 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   }
   const yerlestirEkle = (yer, host, opts = {}) => { kurulumIsleri.push(() => yerlestir(yer, host, opts)); };
 
-  // ---- çekmeceli dolap; üst çekmece raylı, −y yönünde açılır; içinde Kutu aracının çekmeceye uyan şablonları ----
-  const PED = PEDESTAL;
-  const [px, py] = A.pedestal;
-  const pedestal = new THREE.Group();
-  box(PED.w, PED.d, 470, 0, 0, 0, M.ped, { parent: pedestal, r: 3 });
-  for (const z of [15, 245]) box(PED.w - 16, 12, 220, 0, -PED.d / 2 - 2, z, M.front, { parent: pedestal });
-  box(PED.w, PED.d, 20, 0, 0, PED.h - 20, M.ped, { parent: pedestal, r: 3 });
-  for (const sx of [-1, 1]) box(18, PED.d, PED.h - 490, sx * (PED.w / 2 - 9), 0, 470, M.ped, { parent: pedestal });
-  box(PED.w, 16, PED.h - 490, 0, PED.d / 2 - 8, 470, M.ped, { parent: pedestal });
-  place(pedestal, [px, py, 0]);
-  const drawer = new THREE.Group();
-  {
-    const DR = { w: PED.w - 40, d: PED.d - 40 };
-    box(PED.w - 16, 16, 215, 0, -PED.d / 2 - 6, 0, M.front, { parent: drawer, r: 3 });
-    box(140, 14, 14, 0, -PED.d / 2 - 22, 160, M.metal, { parent: drawer, r: 6 });
-    box(DR.w, DR.d, 10, 0, -10, 0, M.inner, { parent: drawer, r: 1 });
-    for (const sx of [-1, 1]) box(10, DR.d, 120, sx * (DR.w / 2 - 5), -10, 10, M.inner, { parent: drawer, r: 1 });
-    box(DR.w, 10, 120, 0, DR.d / 2 - 15, 10, M.inner, { parent: drawer, r: 1 });
-  }
-  place(drawer, [px, py, 490]);
-  const DRAWER_Y = py;
-  yerlestirEkle('cekmece', place(new THREE.Group(), [0, -10, 10], drawer)); // organizer; sticker yuvasının yeri
+  // ---- çekmeceli dolap Faz 2'de kaldırıldı, masa sola (-2060 mm) uzatıldı ----
 
-  // ---- masanın üstü: kalemlik (monitörün solunda; figur yuvasının çapası) ----
+  // ---- masanın üstü: geniş mousepad (900 × 400 mm), kalemlik, kartvizit ----
+  {
+    const mw = OLCU.MAT.w, md = OLCU.MAT.d, r = 16;
+    const hw = mw / 2, hd = md / 2;
+    const sh = new THREE.Shape();
+    sh.moveTo(-hw + r, -hd);
+    sh.lineTo(hw - r, -hd); sh.quadraticCurveTo(hw, -hd, hw, -hd + r);
+    sh.lineTo(hw, hd - r); sh.quadraticCurveTo(hw, hd, hw - r, hd);
+    sh.lineTo(-hw + r, hd); sh.quadraticCurveTo(-hw, hd, -hw, hd - r);
+    sh.lineTo(-hw, -hd + r); sh.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+    const matM = new THREE.MeshStandardMaterial({ color: 0x1b1d21, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.35 });
+    const mp = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: OLCU.MAT.t, bevelEnabled: false, curveSegments: 8 }), matM);
+    mp.name = 'mousepad';
+    mp.receiveShadow = true; mp.castShadow = false;
+    place(mp, [OLCU.MAT.x, OLCU.MAT.y, DESK.top]);
+  }
   const penZone = new THREE.Group();
   scene.add(penZone);
   yerlestirEkle('kalemlik', place(new THREE.Group(), A.pencup, penZone));
@@ -351,23 +336,26 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   scene.add(kvZone);
   yerlestirEkle('kartvizit', place(new THREE.Group(), A.kartvizit, kvZone));
 
-  // ---- klavye (hafif eğik, arkası ayaklı): Esc, Enter ve yukarı ok boş (MX anahtarı); dekoru o tuşlara başlık takar
-  // ve klavyenin önüne aynı tasarımın anahtarlığını koyar ----
+  // ---- siyah mekanik klavye (mousepad'in üstünde, tek clicker tuşu yok) ----
   const kbZone = new THREE.Group();
   scene.add(kbZone);
-  const kbHost = place(new THREE.Group(), A.keyboard, kbZone), kb = P.mechKeyboard({ skip: OZEL_TUSLAR });
-  if (pilot) kbHost.position.z += OLCU.MAT.t; // pilotta mousepad'in üstünde
+  const kbHost = place(new THREE.Group(), A.keyboard, kbZone);
+  const kb = P.mechKeyboard({ alpha: 0x1e2024, mod: 0x15171a, caseColor: 0x121316, skip: [] });
+  kb.name = 'klavye';
+  kbHost.position.z += OLCU.MAT.t;
   kb.rotation.x = 0.1;
   kb.position.z = (kb.userData.size.d / 2) * Math.sin(0.1);
   kbHost.add(kb);
-  for (const sx of [-1, 1]) box(26, 10, 11, sx * (kb.userData.size.w / 2 - 32), 50, 0, P.clay(0x2a2c30, { rough: 0.7 }), { parent: kbHost });
+  for (const sx of [-1, 1]) box(26, 10, 11, sx * (kb.userData.size.w / 2 - 32), 50, 0, P.clay(0x181a1d, { rough: 0.7 }), { parent: kbHost });
   kbZone.updateMatrixWorld(true);
-  klavyeBilgi = {
-    keys: kb.userData.keys, capZ: kb.userData.capZ,
-    yer: kb.matrixWorld.clone().invert().multiply(new THREE.Matrix4().compose(new THREE.Vector3(A.clickers[0], A.clickers[1], A.clickers[2]),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), A.clickers[3]), new THREE.Vector3(1, 1, 1))),
-  };
-  yerlestirEkle('klavye', kb);
+
+  // ---- iki siyah kavisli 27" monitör (MSI Optix G27C4 tarzı, kesintisiz içbükey yay) ----
+  {
+    const R = 1500, w = 610, alpha = (w / 2) / R, xMid = OLCU.MAT.x, yArc = 1690;
+    const dx = R * Math.sin(alpha), dy = R * (1 - Math.cos(alpha));
+    place(curvedMonitor({ R, w, screenName: 'monitor_curved_sol_ekran', groupName: 'monitor_curved_sol' }), [xMid - dx, yArc - dy, DESK.top, alpha]);
+    place(curvedMonitor({ R, w, screenName: 'monitor_curved_sag_ekran', groupName: 'monitor_curved_sag' }), [xMid + dx, yArc - dy, DESK.top, -alpha]);
+  }
 
   // ---- alt rafta modem ve üstünde QR Wi-Fi standı (dekor); raf yuvası görünürse (diorama plakaları, 2026-11-04)
   // seçili plaka rafın ortasında (A.plakalar, bir seferde tek plaka), modem ve standı sağ uca kayar (RAF_KAY) ----
@@ -500,15 +488,14 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     place(O.icecekKutusu(0x3f6fb0), [52, -250, 285], door);
   }
   // (Kapak açılınca yanan iç ışık buzdolabı durağıyla kalktı, 2026-11-01; kodu git geçmişinde.)
-  // Monitör klavyenin arkasında (pilot): ekranında Kutu aracının sayfası; masa altı (kasa, priz, kablo kanalı, fare,
-  // mousepad) dünya koordinatında gelir
+  // Eski 24" monitör masanın uzatılan sol ucuna ~40° açıyla konur; eski küçük mousepad gizlenir
   if (pilot) {
-    place(pilot.esya.monitor, A.monitor);
+    place(pilot.esya.monitor, A.monitorEski);
     scene.add(pilot.esya.masa_alti);
-    // v8.2 (kullanıcı): fare avucunu doldursun: fare ve tekerleği tabanının ortası çevresinde 1,8 kat (kablo yerinde);
-    // 'fare' grubu sunum'da fare klibi oynarken ele bağlanır (core/oda-sunum.js fareKaresi)
     {
       const ma = pilot.esya.masa_alti, fare = ma.getObjectByName('fare'), tek = ma.getObjectByName('fare_tekerlek');
+      const eskiMat = ma.getObjectByName('mousepad');
+      if (eskiMat) eskiMat.visible = false;
       if (fare) {
         ma.updateMatrixWorld(true);
         const b = new THREE.Box3().setFromObject(fare), c = b.getCenter(new THREE.Vector3());
@@ -518,12 +505,11 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
         scene.add(g);
         g.updateMatrixWorld(true);
         for (const o of [fare, tek].filter(Boolean)) g.attach(o);
-        // v8.4 (kullanıcı): siyah ergonomik sağ el faresi, kablosuz; biçim OLCU.MOUSE.form (fare klibi aynı yüzeye eli
-        // oturtur: scripts/karakter-klip-v84.py). Eski ağlar gizli; taban merkezi grubun orijini, önü +y
+        // Faz 2: fare yarı boyutta (olcek * 0.5 = 0.9) ve mat lila
         fare.visible = false; if (tek) tek.visible = false;
         const kablo = ma.getObjectByName('fare_kablosu'); if (kablo) kablo.visible = false;
         g.add(ergonomikFare(OLCU.MOUSE.form));
-        g.scale.setScalar(OLCU.MOUSE.form.olcek);
+        g.scale.setScalar(OLCU.MOUSE.form.olcek * 0.5);
         g.userData.ev = g.position.clone();
       }
     }
@@ -658,7 +644,7 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
   }
 
   // ---- davranış ----
-  const openDrawer = (k, dur) => gsap.to(drawer.position, { y: DRAWER_Y - k, duration: dur, ease: 'power3.out', overwrite: true });
+  const openDrawer = () => {};
   let focusedId = null;
 
   // Ürün değişimi: modeli değişen yuvada eski model küçülüp kaybolur, yenisi biraz yukarıdan büyüyerek yerine oturur;
@@ -829,9 +815,18 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     scene.add(g);
     return g;
   };
-  const masaHacmi = hacim(DESK.x0, DESK.x1, DESK.y0, DESK.y1, 0, DESK.top + OLCU.MONITOR.lift + OLCU.MONITOR.h + 60);
+  const masaHacmi = hacim(DESK.x0, DESK.x1, DESK.y0, DESK.y1, 0, DESK.top + 115 + 356 + 60);
+  // Armut tıklanamaz; Hakkımda durağı Biggie'nin canlı konumu ve kafa üstü çapasıdır
+  port.nesne.armut?.traverse((o) => { o.raycast = () => {}; });
+  const hakkimdaAnchor = new THREE.Vector3(-960, 812.5, 1480);
+  const hakkimdaHedef = new THREE.Group();
+  hakkimdaHedef.name = 'hakkimda_hedef';
+  hakkimdaHedef.add(new THREE.Mesh(new THREE.CylinderGeometry(220, 220, 1250, 12).rotateX(Math.PI / 2).translate(0, 0, 625), vekilM));
+  hakkimdaHedef.position.set(-960, 812.5, 0);
+  scene.add(hakkimdaHedef);
   const ISTASYON = {
-    masa: { nesne: masaHacmi, anchor: [-800, 1450, DESK.top + OLCU.MONITOR.lift + OLCU.MONITOR.h + 130] },
+    armut: { nesne: hakkimdaHedef, anchor: hakkimdaAnchor },
+    masa: { nesne: masaHacmi, anchor: [-480, 1450, DESK.top + 115 + 356 + 45] },
     buzdolabi: { nesne: fridge, anchor: [FRIDGE.x - 120, FRIDGE.y, FRIDGE.h + 200] },
   };
   const istasyonNesne = (id) => ISTASYON[id]?.nesne ?? port.nesne[id] ?? null;
@@ -873,18 +868,25 @@ export async function buildScene({ scene, P, lang = 'tr', hafif = false }) {
     portraitFov: FOV_SEC[2],
     // v8: genel plan ekran oranına göre odanın içinden; altı işaretçi de kadrajda (oda-yerler fitShot)
     // Ek noktalar: armudun ve kutu rafının alt kısmı da kadrajda (yalnız işaretçi değil, eşyanın kendisi görünsün)
-    fitShot: (aspect, fov) => fitShot(aspect, fov, [...isaretler().map((x) => x.anchor), [-1380, -560, 250], [1800, -700, 150], [1800, 200, 150],
+    fitShot: (aspect, fov) => fitShot(aspect, fov, [...isaretler().map((x) => (x.anchor?.isVector3 ? x.anchor.toArray() : x.anchor)), [-1380, -560, 250], [1800, -700, 150], [1800, 200, 150],
       ...[-1, 1].flatMap((sx) => [[sx * 2050, ROOM.y1, 2600], [sx * 2050, ROOM.y1, 60]])]), // arka duvarın dört köşesi: oda dört yanıyla
     // v8: kamera hiçbir zaman odanın dışında değil (motorun setView ve yakın plan geri çekilmesi bu kutuda durur)
     cameraBounds: { min: [ROOM.x0 + 160, ON_DUVAR.y + 160, 300], max: [ROOM.x1 - 160, ROOM.y1 - 160, ROOM.h - 150] },
     outlineFocus: !pilot, // gerçekçi sahnede yakın plandaki ürünün çevresine çizgi çekilmez (yaprakları tek tek çiziyordu)
     // Yalnız görünen yuvalar (ürünü olan), ZONES sırasıyla (şerit ve tur). Kadrajlar FOCUS'ta (oda-yerler)
     // Ardından portfolyo durakları (PORTFOLYO_DURAK sırası; ürün seçicisi ve düğmesi yok: preset yok)
+    // Portfolyo durakları ve Hakkımda canlı Biggie takibi için api uzantısı
     hotspots: [
       ...isaretler().map(({ id, object, anchor }) => ({ id, tool: 'urun', object, noLift: true, anchor })),
     ],
     // Sayfanın ürün seçicisi buradan konuşur (story denetleyicisinde api)
-    api,
+    api: Object.assign(api, {
+      hakkimdaAnchor,
+      hakkimdaGuncelle(x, y, z, kafaUstu) {
+        if (Number.isFinite(x) && Number.isFinite(y)) hakkimdaHedef.position.set(x, y, Number.isFinite(z) ? z : 0);
+        if (kafaUstu) hakkimdaAnchor.set(kafaUstu.x, kafaUstu.y, Math.max(950, Math.min(2350, kafaUstu.z + 110)));
+      },
+    }),
     // Yakın plandaki ürüne yeniden tıklamak sıradaki ürünü getirir; ekrana yeniden tıklamak sıradaki süreç adımını
     onPoke(id, { reduced } = {}) {
       if (id === 'ekran') { port.ekran?.ileri(); return; }
@@ -968,9 +970,9 @@ function ergonomikFare(F) {
     geo.computeVertexNormals();
     return geo;
   };
-  const govdeM = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.7 });
-  const tusM = new THREE.MeshStandardMaterial({ color: 0x232327, roughness: 0.36 });
-  const ic = new THREE.MeshStandardMaterial({ color: 0x060607, roughness: 0.9 });
+  const govdeM = new THREE.MeshStandardMaterial({ color: 0xb9a2d1, roughness: 0.78, metalness: 0.02 });
+  const tusM = new THREE.MeshStandardMaterial({ color: 0xc5b2dc, roughness: 0.68, metalness: 0.02 });
+  const ic = new THREE.MeshStandardMaterial({ color: 0x4d3f5e, roughness: 0.9 });
   g.add(new THREE.Mesh(parca(Math.PI, 2 * Math.PI, 64), govdeM), new THREE.Mesh(parca(Math.PI / 2, Math.PI, 32), tusM), new THREE.Mesh(parca(0, Math.PI / 2, 32), tusM));
   // İç kabuk (yarıklardan görünen koyu yüzey): aynı yüzey biraz içeride
   {
@@ -993,13 +995,114 @@ function ergonomikFare(F) {
       const th = (2 * Math.PI * j) / 96, r = R(th) * 0.99, x = r * Math.cos(th), y = F.ys + r * Math.sin(th);
       if (j === 0) sh.moveTo(x, y); else sh.lineTo(x, y);
     }
-    g.add(new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: F.taban, bevelEnabled: false, curveSegments: 1 }), new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.8 })));
+    g.add(new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: F.taban, bevelEnabled: false, curveSegments: 1 }), new THREE.MeshStandardMaterial({ color: 0x3b3247, roughness: 0.85 })));
   }
   // Tekerlek: yarığın genişlediği yerde, üstü yüzeyden 1,2 mm çıkar
-  const ty = F.ys + F.teker_y, teker = new THREE.Mesh(new THREE.CylinderGeometry(F.teker_r, F.teker_r, F.teker_w, 24), new THREE.MeshStandardMaterial({ color: 0x2b2b2e, roughness: 0.85 }));
+  const ty = F.ys + F.teker_y, teker = new THREE.Mesh(new THREE.CylinderGeometry(F.teker_r, F.teker_r, F.teker_w, 24), new THREE.MeshStandardMaterial({ color: 0x7e6b94, roughness: 0.78 }));
   teker.rotation.z = Math.PI / 2;
   teker.position.set(0, ty, F.taban + ust(0, ty) + 1.2 - F.teker_r);
   g.add(teker);
   g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}
+
+// Faz 2: MSI Optix G27C4 tarzı siyah kavisli 27" monitör (1500R içbükey kasa, ince çerçeve, merkez sütun ve Y çift ayaklı taban)
+function curvedBoxGeo(R, rIn, rOut, z0, z1, a0, a1, segs) {
+  const pos = [], idx = [];
+  const pt = (r, phi, z) => [r * Math.sin(phi), -R + r * Math.cos(phi), z];
+  const quad = (a, b, c, d) => {
+    const k = pos.length / 3;
+    pos.push(...a, ...b, ...c, ...d);
+    idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+  };
+  for (let i = 0; i < segs; i++) {
+    const p0 = a0 + ((a1 - a0) * i) / segs, p1 = a0 + ((a1 - a0) * (i + 1)) / segs;
+    const ib0 = pt(rIn, p0, z0), ib1 = pt(rIn, p1, z0), it0 = pt(rIn, p0, z1), it1 = pt(rIn, p1, z1);
+    const ob0 = pt(rOut, p0, z0), ob1 = pt(rOut, p1, z0), ot0 = pt(rOut, p0, z1), ot1 = pt(rOut, p1, z1);
+    quad(ib0, ib1, it1, it0); // ön (-y)
+    quad(ob1, ob0, ot0, ot1); // arka (+y)
+    quad(it0, it1, ot1, ot0); // üst (+z)
+    quad(ob0, ob1, ib1, ib0); // alt (-z)
+  }
+  const ilb = pt(rIn, a0, z0), ilt = pt(rIn, a0, z1), olb = pt(rOut, a0, z0), olt = pt(rOut, a0, z1);
+  quad(ilb, ilt, olt, olb); // sol (-x)
+  const irb = pt(rIn, a1, z0), irt = pt(rIn, a1, z1), orb = pt(rOut, a1, z0), ort = pt(rOut, a1, z1);
+  quad(irb, orb, ort, irt); // sağ (+x)
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function curvedMonitor({ R = 1500, w = 610, h = 356, bezel = 6, chin = 16, lift = 115, depth = 20, segs = 24, screenName, groupName } = {}) {
+  const g = new THREE.Group();
+  g.name = groupName;
+  const alpha = (w / 2) / R;
+  const aS = ((w - 2 * bezel) / 2) / R;
+  const zScr0 = lift + chin, zScr1 = lift + h - bezel;
+  const kasaM = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.52, metalness: 0.16, envMapIntensity: 0.7 });
+  const ayakM = new THREE.MeshStandardMaterial({ color: 0x1b1d22, roughness: 0.42, metalness: 0.35, envMapIntensity: 0.85 });
+  const ekranM = new THREE.MeshStandardMaterial({ color: 0x161a20, emissive: 0x0d121a, emissiveIntensity: 0.5, roughness: 0.28, metalness: 0.05 });
+
+  // Kavisli arka gövde + ince çerçeve dudakları
+  g.add(new THREE.Mesh(curvedBoxGeo(R, R + 1, R + depth, lift, lift + h, -alpha, alpha, segs), kasaM));
+  g.add(new THREE.Mesh(curvedBoxGeo(R, R - 2.5, R + 1.5, lift, zScr0, -alpha, alpha, segs), kasaM));
+  g.add(new THREE.Mesh(curvedBoxGeo(R, R - 2.5, R + 1.5, zScr1, lift + h, -alpha, alpha, segs), kasaM));
+  g.add(new THREE.Mesh(curvedBoxGeo(R, R - 2.5, R + 1.5, zScr0, zScr1, -alpha, -aS, 2), kasaM));
+  g.add(new THREE.Mesh(curvedBoxGeo(R, R - 2.5, R + 1.5, zScr0, zScr1, aS, alpha, 2), kasaM));
+
+  // Kavisli aktif 16:9 ekran ağı (UV: u 0→1 soldan sağa, v 0→1 alttan üste; flipY=true ile uyumlu)
+  {
+    const pos = [], uvs = [], idx = [], rS = R - 0.8;
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs, phi = -aS + 2 * aS * u;
+      const x = rS * Math.sin(phi), y = -R + rS * Math.cos(phi);
+      pos.push(x, y, zScr0, x, y, zScr1);
+      uvs.push(u, 0, u, 1);
+    }
+    for (let i = 0; i < segs; i++) {
+      const p00 = i * 2, p01 = p00 + 1, p10 = p00 + 2, p11 = p00 + 3;
+      idx.push(p00, p10, p11, p00, p11, p01);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const scr = new THREE.Mesh(geo, ekranM);
+    scr.name = screenName;
+    g.add(scr);
+  }
+
+  // VESA bağlantı bloğu + merkezi siyah stant kolu + Y çift ayaklı taban
+  const bagZ = lift + h * 0.44;
+  const vesa = new THREE.Mesh(new THREE.BoxGeometry(116, 24, 110), kasaM);
+  vesa.position.set(0, depth + 12, bagZ);
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(36, 26, bagZ + 6), ayakM);
+  stem.position.set(0, depth + 18, (bagZ + 6) / 2 + 8);
+  stem.rotation.x = 0.05;
+  const hub = new THREE.Mesh(new THREE.BoxGeometry(84, 62, 16), ayakM);
+  hub.position.set(0, 38, 8);
+  const heel = new THREE.Mesh(new THREE.BoxGeometry(44, 34, 12), ayakM);
+  heel.position.set(0, 68, 6);
+  g.add(vesa, stem, hub, heel);
+
+  const legLen = Math.hypot(172, 126), legYaw = Math.atan2(172, 126);
+  for (const sx of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(22, legLen, 12), ayakM);
+    leg.position.set(sx * 86, -29, 6);
+    leg.rotation.z = sx * legYaw;
+    g.add(leg);
+  }
+
+  g.traverse((o) => {
+    if (o.isMesh) {
+      const isScr = o.name === screenName;
+      o.castShadow = !isScr;
+      o.receiveShadow = !isScr;
+    }
+  });
+  g.userData.curved = { R, w, h, alpha, lift };
   return g;
 }
