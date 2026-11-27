@@ -85,6 +85,7 @@ function splitWords(el, text) {
 // (araç sayfaları) hiçbir şey değişmez.
 export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(toolId), onPick, onSkip, onReady, onCard, onActivate, sceneModule, story: storyOverride, homeHref = 'index.html', isinma = null } = {}) {
   const story = storyOverride || STORIES[toolId];
+  const odaPin = toolId === 'oda';
   let ui = STORY_UI[lang] || STORY_UI.tr;
   const $ = (s) => root.querySelector(s);
   const canvasHost = $('.story-canvas');
@@ -387,7 +388,8 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
   // ---- DOM: işaretçiler, şablon şeridi ve yakın plan kartı ----
   function labelHotspot(h, pin, chip) {
     const kisa = story.hotspots?.[h.id]?.pin?.[lang] || h.name; // sahne kısa ad verdiyse işaretçide o
-    pin.innerHTML = `<span class="pin-dot"></span><span class="pin-label"><b>${kisa}</b><i>${ui.look}</i></span>`;
+    pin.innerHTML = `<span class="pin-dot"></span><span class="pin-label" aria-hidden="true"><b>${kisa}</b><i>${ui.look}</i></span>`;
+    pin.setAttribute('aria-label', kisa);
     pin._lw = 0; // not genişliği yeniden ölçülsün (üst üste binme denetimi)
     chip.innerHTML = `<span class="chip-name">${h.name}</span>${h.live ? '' : `<span class="chip-act">${ui.soon}</span>`}`; // hazırsa yalnız ad
     chip.setAttribute('aria-label', `${h.name}, ${ui.look}`);
@@ -423,14 +425,22 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
   }
   const pinBtns = [];
   const chipBtns = [];
+  let dokunZaman = 0, dokunPin = null;
+  function dokunTemizle() {
+    if (dokunZaman) { clearTimeout(dokunZaman); dokunZaman = 0; }
+    dokunPin = null;
+    for (const p of pinBtns) p.classList.remove('dokun-acik');
+  }
   pinsEl.innerHTML = '';
   stripEl.innerHTML = '';
   for (const h of hotspots) {
     const pin = document.createElement('button');
     pin.type = 'button';
     pin.className = 'pin';
-    pin.tabIndex = -1; // klavye için şerit yeterli; işaretçi fare kolaylığıdır
-    pin.setAttribute('aria-hidden', 'true');
+    if (!odaPin) {
+      pin.tabIndex = -1; // araç sahnelerinde klavye için şerit yeterli; işaretçi fare kolaylığıdır
+      pin.setAttribute('aria-hidden', 'true');
+    }
     pin.style.setProperty('--i', h.index); // nabız sırası
     if (h.tool) pin.dataset.tool = h.tool; // sahne işaretçiyi aracın renginde boyayabilsin
     pinsEl.appendChild(pin);
@@ -443,12 +453,31 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
     chipBtns.push(chip);
     labelHotspot(h, pin, chip);
 
+    let pinDokun = false;
+    if (odaPin) pin.addEventListener('pointerdown', (e) => { pinDokun = e.pointerType === 'touch'; });
     for (const el of [pin, chip]) {
+      const dokunDestek = el === pin && odaPin;
       el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') setHover(h); });
       el.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') setHover(null); });
       el.addEventListener('focus', () => setHover(h));
-      el.addEventListener('blur', () => setHover(null));
-      el.addEventListener('click', (e) => activate(h, e.detail === 0));
+      el.addEventListener('blur', () => { if (hovered === h && dokunPin !== h) setHover(null); });
+      el.addEventListener('click', (e) => {
+        const dokun = dokunDestek && pinDokun;
+        pinDokun = false;
+        if (dokun && mode !== 'still' && !busy && focused !== h) {
+          dokunTemizle();
+          dokunPin = h;
+          pin.classList.add('dokun-acik');
+          setHover(h);
+          dokunZaman = setTimeout(() => {
+            dokunTemizle();
+            activate(h, false);
+          }, 240);
+          return;
+        }
+        dokunTemizle();
+        activate(h, e.detail === 0);
+      });
     }
   }
   scGo.addEventListener('click', () => { if (focused && !busy) pick(focused); });
@@ -492,6 +521,7 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
   }
 
   function focusOn(h, fromKeyboard = false, fly = true) {
+    dokunTemizle();
     if (intro.progress() < 1) intro.progress(1); // giriş bitmeden seçildiyse girişi tamamla
     const prev = focused;
     focused = h;
@@ -529,6 +559,7 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
   }
 
   function unfocus(fromCard = false, fly = true) {
+    dokunTemizle();
     if (!focused) return;
     const h = focused;
     focused = null;
@@ -661,6 +692,7 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
   function resize() {
     const w = canvasHost.clientWidth || 1, h = canvasHost.clientHeight || 1;
     viewW = w; viewH = h;
+    for (const p of pinBtns) p._lw = 0;
     camera.aspect = w / h;
     // Dar ekranda geniş sahne sığsın diye görüş açısını büyüt. Sahne kendi açılarını verebilir (kapalı odada geri
     // çekilecek yer yok: built.fov yatay, built.squareFov kareye yakın ekranda).
@@ -747,7 +779,7 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
     }
     built.update?.(t, dt);
     if (look) {
-      const canTurn = mode !== 'still' && !focused && state === 'main';
+      const canTurn = mode !== 'still' && !focused && state === 'main' && !(odaPin && hovered);
       if (canTurn && look.turn) {
         look.yaw = THREE.MathUtils.clamp(look.yaw + look.turn * Math.abs(look.turn) * look.speed * dt, look.min, look.max);
       }
@@ -770,22 +802,39 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
         const px = ((v.x + 1) / 2) * w, py = ((1 - v.y) / 2) * hh;
         p.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0)`;
         p.classList.toggle('off', !vis);
-        const left = px > w * 0.68; // sağ kenara yakınsa not sola açılır
-        p.classList.toggle('left', left);
-        if (vis) order.push({ i, px, py, left, depth: v.z });
+        if (odaPin) {
+          if (!p._lw) p._lw = p.querySelector('.pin-label')?.offsetWidth || 0;
+          const lw = p._lw || 110;
+          const sagPay = w - 12 - (px + 14);
+          const solPay = (px - 14) - 12;
+          const left = sagPay < lw ? solPay >= sagPay : px > w * 0.68;
+          p.classList.toggle('left', left);
+          const eris = vis && !focused && !root.classList.contains('sunum-acilis');
+          if (p._eris !== eris) {
+            p._eris = eris;
+            p.tabIndex = eris ? 0 : -1;
+            p.setAttribute('aria-hidden', eris ? 'false' : 'true');
+          }
+        } else {
+          const left = px > w * 0.68; // sağ kenara yakınsa not sola açılır
+          p.classList.toggle('left', left);
+          if (vis) order.push({ i, px, py, left, depth: v.z });
+        }
       });
-      // Üst üste binen notlar: kameraya yakın olan kalır, arkadakinde yalnız nokta görünür.
-      order.sort((a, b) => a.depth - b.depth);
-      const placed = [];
-      for (const o of order) {
-        const p = pinBtns[o.i];
-        if (!p._lw) p._lw = p.querySelector('.pin-label')?.offsetWidth || 0;
-        const lw = p._lw || 90;
-        const pad = p.classList.contains('mini') ? 8 : 2; // eşikte titremesin
-        const x0 = o.left ? o.px - 13 - lw : o.px + 13, y0 = o.py - 14;
-        const hit = placed.some((q) => x0 - pad < q[2] && x0 + lw + pad > q[0] && y0 - pad < q[3] && y0 + 26 + pad > q[1]);
-        p.classList.toggle('mini', hit);
-        if (!hit) placed.push([x0, y0, x0 + lw, y0 + 26]);
+      if (!odaPin) {
+        // Üst üste binen notlar: kameraya yakın olan kalır, arkadakinde yalnız nokta görünür.
+        order.sort((a, b) => a.depth - b.depth);
+        const placed = [];
+        for (const o of order) {
+          const p = pinBtns[o.i];
+          if (!p._lw) p._lw = p.querySelector('.pin-label')?.offsetWidth || 0;
+          const lw = p._lw || 90;
+          const pad = p.classList.contains('mini') ? 8 : 2; // eşikte titremesin
+          const x0 = o.left ? o.px - 13 - lw : o.px + 13, y0 = o.py - 14;
+          const hit = placed.some((q) => x0 - pad < q[2] && x0 + lw + pad > q[0] && y0 - pad < q[3] && y0 + 26 + pad > q[1]);
+          p.classList.toggle('mini', hit);
+          if (!hit) placed.push([x0, y0, x0 + lw, y0 + 26]);
+        }
       }
     }
   }
@@ -927,6 +976,7 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
       seek(p) { intro.pause(); intro.progress(p); for (const h of hotspots) h.lift = h.liftTarget; draw(0, intro.time()); },
     },
     destroy() {
+      dokunTemizle();
       stop();
       ro.disconnect();
       removeEventListener('keydown', onKey);

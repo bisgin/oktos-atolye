@@ -6,6 +6,7 @@
 // liste kipli: arkadaki sahne ve üst çubuk etkisiz (inert), sayfa kaydırması kilitli, kapanınca odak geri döner.
 // Hareket azaltmada süreç kayıtları yerine ilk kareleri gösterilir.
 import { RAF_ISLERI, ARACLAR, DIORAMALAR, SUREC, HAKKIMDA, SAYFA, CATI_STORY, fikirLinki } from './cati-veri.js';
+import { ODA_STORY } from './story-data.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -118,7 +119,7 @@ export function catiPanel(root, { lang = 'tr', reduce = false, ekran = () => nul
       kutuKapat(); // kart kapanırken ışık kutusu açık kalmasın
       // Odak kartın içindeydiyse boşa düşmesin: o bölgenin şerit çipine, yoksa liste düğmesine
       if (kartta && sonId) {
-        const ad = L(CATI_STORY.hotspots[sonId]);
+        const ad = L((oda ? ODA_STORY.hotspots[sonId] : null) ?? CATI_STORY.hotspots[sonId]);
         const cip = [...root.querySelectorAll('.story-strip .chip')].find((c) => c.offsetParent && c.querySelector('.chip-name')?.textContent === ad);
         odakla(cip) || odakla(document.getElementById('liste-ac')) || odakla(root.querySelector('.story-strip .chip'));
       }
@@ -170,15 +171,17 @@ export function catiPanel(root, { lang = 'tr', reduce = false, ekran = () => nul
   liste.setAttribute('role', 'dialog');
   liste.setAttribute('aria-modal', 'true');
   liste.setAttribute('aria-labelledby', 'cati-liste-baslik');
-  const bolum = (id, govde) => `<section><h3>${esc(L(CATI_STORY.hotspots[id]))}</h3><p>${esc(L(CATI_STORY.hotspots[id].desc))}</p>${govde}</section>`;
+  const kaynak = oda ? ODA_STORY : CATI_STORY;
+  const bolum = (id, govde) => `<section><h3>${esc(L(kaynak.hotspots[id]))}</h3><p>${esc(L(kaynak.hotspots[id].desc))}</p>${govde}</section>`;
   liste.innerHTML = `<div class="cati-liste-ic">
     <h2 id="cati-liste-baslik" tabindex="-1">${esc(L(SAYFA.listeBaslik))}</h2>
-    ${bolum('hakkimda', `<div class="cati-yazi">${HAKKIMDA[lang === 'en' ? 'en' : 'tr'].map((p) => `<p>${esc(p)}</p>`).join('')}</div>`)}
+    ${bolum(oda ? 'armut' : 'hakkimda', `<div class="cati-yazi">${HAKKIMDA[lang === 'en' ? 'en' : 'tr'].map((p) => `<p>${esc(p)}</p>`).join('')}</div>`)}
+    ${oda ? bolum('masa', '') : ''}
     ${bolum('ekran', `<ol>${SUREC.map((s) => `<li><b>${esc(L(s.ad))}</b>: ${esc(L(s.desc))}</li>`).join('')}</ol>`)}
     ${bolum('kitaplik', `<ul>${RAF_ISLERI.map((g) => `<li><b>${esc(L(g.baslik))}</b>: ${esc(L(g.desc))}</li>`).join('')}</ul>
       <h4>${esc(L(SAYFA.dioramalar))}</h4><ul>${DIORAMALAR.map((a) => `<li><a href="${esc(a.href)}"><b>${esc(L(a.ad))}</b></a>: ${esc(L(a.desc))}</li>`).join('')}</ul>
       <h4>${esc(L(SAYFA.araclar))}</h4><ul>${ARACLAR.map((a) => `<li><a href="${esc(a.href)}"><b>${esc(L(a.ad))}</b></a>: ${esc(L(a.desc))}</li>`).join('')}</ul>`)}
-    ${bolum('biggie', '')}
+    ${oda ? bolum('oyunlar', '') : bolum('biggie', '')}
     <button type="button" class="cati-kapat">${esc(L(SAYFA.listeKapat))}</button></div>`;
   document.body.appendChild(liste);
   const listeKapatBtn = liste.querySelector('.cati-kapat');
