@@ -233,13 +233,13 @@ export const ODA_STORY = {
   hotspots: {
     armut: zone('Hakkımda', 'About me', 'Biggie armuda gömülüp gözlerini kapattı. Ben de bu arada kendimi anlatayım.',
       'Biggie has sunk into the bean bag and closed his eyes. Meanwhile, let me introduce myself.', ['Hakkımda', 'About me']),
-    kitaplik: zone('Kitaplık', 'Bookcase', 'Şimdiye kadarki tasarım çalışmalarım: Modern Balbal serisinin büstleri, vazolar, oyun kutuları. Yaptığım çalışmaları yakından incelemek için tıkla.',
-      'My design work so far: busts from the Modern Balbal series, vases, game boxes. Tap any piece to take a closer look.', ['Kitaplık', 'Bookcase']),
-    masa: zone('Masa', 'Desk', "Burası tasarımların tamamının çıktığı masa. Ekranda sırayla iki kayıt: Blender'da dönen bir model ve onun yontuluşu.",
-      'This is the desk where all my designs come from. Two clips take turns on screen: a model turning in Blender, and the sculpting that made it.', ['Masa', 'Desk']),
+    kitaplik: zone('Çalışmalarım', 'My Work', 'Şimdiye kadarki tasarım çalışmalarım: Modern Balbal serisinin büstleri, vazolar, oyun kutuları. Yaptığım çalışmaları yakından incelemek için tıkla.',
+      'My design work so far: busts from the Modern Balbal series, vases, game boxes. Tap any piece to take a closer look.', ['Çalışmalarım', 'My Work']),
+    masa: zone('Masa', 'Desk', "Burası tasarımların tamamının çıktığı masa. 2016'da Godot ve Quake gibi retro oyunlara harita yaparak başladım; level designer kavramını o günden sevdim. 2018'de üniversite öncesinde AutoCAD, Revit ve Maya ile modellemeyi öğrendim. 2020'lerde sculpting ve organik çizime geçtim. 2024'ten beri teknik çizim yapıyor ve sipariş alıyorum. Hizmetlerimin hepsi bu masada hayata geçiyor. Ekranda sırayla iki kayıt: Blender'da dönen bir model ve onun yontuluşu.",
+      'This is the desk where all my designs come from. I started in 2016 by making maps for retro games like Godot and Quake, and I have loved level design ever since. In 2018, before university, I learned modelling with AutoCAD, Revit and Maya. In the 2020s I moved on to sculpting and organic drawing. Since 2024 I have been producing technical drawings and taking orders. Every service I offer comes to life at this desk. Two clips take turns on screen: a model turning in Blender, and the sculpting that made it.', ['Masa', 'Desk']),
     buzdolabi: zone('Buzdolabı', 'Fridge', 'Biggie acıkınca buraya gelir. Elma bitene dek.', 'Biggie comes here when he gets hungry. Until the apples run out.', ['Buzdolabı', 'Fridge']),
     ekran: zone('Süreç', 'Process', 'Dijital modelden döküme sekiz adım. Ekrana tıkla: sıradaki adım.', 'Eight steps from digital model to cast. Click the screen for the next step.', ['Süreç', 'Process']),
-    oyunlar: zone('Kutu oyunları', 'Board games', 'Kutu oyunlarım bu rafta, kapakları kapalı. Bir kutuya tıkla, Biggie rafın üstüne koysun.', 'My board games live on this shelf, lids closed. Click a box and Biggie will set it on top.', ['Kutu oyunları', 'Board games']),
+    oyunlar: zone('Tamamlanan Projeler', 'Completed Projects', 'Kutu oyunlarım bu rafta, kapakları kapalı. Bir kutuya tıkla, Biggie rafın üstüne koysun.', 'My board games live on this shelf, lids closed. Click a box and Biggie will set it on top.', ['Tamamlanan Projeler', 'Completed Projects']),
   },
 };
 // Odanın durakları (v8: altı işaretçi; sıra işaretçilerin ve klavye şeridinin sırası). Kartta ürün seçici yok, içerik

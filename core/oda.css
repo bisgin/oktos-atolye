@@ -19,7 +19,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 14px rgba(30, 35, 40, 0.08);
 }
 .oda .story-actions { display: none; }
-.oda .pin-label i { display: none; } /* işaretçide yalnız ürünün kısa adı */
+.story.oda .pin-label i, .story.oda .pin.on .pin-label i { display: none; } /* işaretçide yalnız durağın kısa adı */
 
 /* ---- Üst çubuk ve alttaki şablon şeridi: loş odanın içinde koyu (beyaz çubuk sahneyi ikiye bölüyordu). Sol üstte
    şeffaf zeminli beyaz Oktos logosu (core/logo-beyaz.svg). Renkler yakın plan panelininkiyle aynı aile. */
@@ -99,10 +99,11 @@
 .oda .sc-govde::-webkit-scrollbar-thumb { background: rgba(241, 237, 230, 0.36); border-radius: 999px; }
 .oda .sc-govde::-webkit-scrollbar-track { background: transparent; }
 .oda .cati-ek { color: var(--sc-ink, #f1ede6); margin: 8px 0 4px; }
-.oda .sc-desc { max-width: 30ch; margin-bottom: 18px; font-size: 19px; line-height: 1.4; color: var(--sc-ink); }
+.oda .sc-desc { max-width: 38ch; margin-bottom: 18px; font-size: 17.5px; line-height: 1.48; color: var(--sc-ink); }
 .oda .sc-govde .sc-desc:last-child { margin-bottom: 8px; }
 .oda .sc-actions { flex: none; padding-top: 4px; margin-top: 4px; }
-.oda .story-card:has(.cati-ek) .sc-actions { padding-top: 10px; margin-top: 8px; border-top: 1px solid rgb(243 238 229 / 0.14); }
+.oda .story-card:has(.cati-ek) .sc-actions,
+.oda[data-panel="bottom"] .sc-actions { padding-top: 10px; margin-top: 8px; border-top: 1px solid rgb(243 238 229 / 0.14); }
 .oda .sc-back { min-width: 44px; min-height: 44px; padding: 10px 18px; border-color: var(--sc-line); background: transparent; color: var(--sc-ink); }
 @media (hover: hover) and (pointer: fine) { .oda .sc-back:hover { background: rgb(243 238 229 / 0.1); } }
 .oda .sc-hint { flex: none; margin-top: 8px; color: var(--sc-ink-2); }
@@ -225,7 +226,7 @@
 .oda[data-panel="bottom"] .sc-title { margin-bottom: 8px; font-size: clamp(34px, 9vw, 46px); }
 .oda[data-panel="bottom"] .sc-govde { padding-right: 4px; }
 .oda[data-panel="bottom"] .cati-izgara { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
-.oda[data-panel="bottom"] .sc-desc { margin-bottom: 12px; font-size: 15px; }
+.oda[data-panel="bottom"] .sc-desc { max-width: none; margin-bottom: 12px; font-size: 15px; line-height: 1.5; }
 .oda[data-panel="bottom"] .sc-tpl { margin-bottom: 8px; }
 .oda[data-panel="bottom"] .sc-urun { margin-bottom: 12px; }
 .oda[data-panel="bottom"] .sc-gorsel { height: 40px; max-width: 40px; }
@@ -294,14 +295,26 @@ html.oda-tam::-webkit-scrollbar { display: none; }
   .oda .cati-liste-ac { top: 12px; right: 12px; padding: 0 12px; }
   .oda .chip { padding: 8px 11px; }
 }
-/* Ürün işaretçileri: ürün tonunda mat, düz disk, ince açık çerçeve; tek, soluk ve yavaş bir halka yayılır (ışıltı
-   yok). Renk core/oda-panel.js URUN_TONU ile aynı (motor işaretçiye data-tool="urun" yazar). Hareket azaltmada halka yok. */
-.oda .pin { --c: #e8c48c; }
+/* Durak işaretçileri: yalnız nokta görünür; fare, klavye odağı ya da dokunma ile ~150 ms yumuşak etiket açılır (44×44 px hedef) */
+.story.oda .pin {
+  --c: #e8c48c;
+  left: -22px;
+  top: -22px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.story.oda .pin::before { inset: 0; width: 100%; height: 100%; }
+.story.oda .pin:focus-visible { outline: 2px solid #f4f1eb; outline-offset: -4px; }
+.story.oda .pin.on,
+.story.oda .pin:focus-visible,
+.story.oda .pin.dokun-acik { z-index: 3; }
 .story.oda .pin-dot {
-  left: -6px; top: -6px; width: 12px; height: 12px;
+  left: 16px; top: 16px; width: 12px; height: 12px;
   background: color-mix(in srgb, var(--c) 72%, #3a3a3a);
   box-shadow: 0 0 0 2px rgb(244 241 235 / 0.88), 0 1px 3px rgb(0 0 0 / 0.35);
-  transition: transform 0.2s cubic-bezier(0.23, 1, 0.32, 1), box-shadow 0.2s ease;
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 150ms ease;
 }
 .story.oda .pin-dot::before {
   content: ''; position: absolute; inset: -2px; border-radius: 50%;
@@ -312,19 +325,46 @@ html.oda-tam::-webkit-scrollbar { display: none; }
 }
 .story.oda .pin-dot::after { display: none; } /* story.css'in açılıştaki turuncu nabzı odada yok */
 @keyframes oda-halka { 0% { transform: scale(1); opacity: 0.5; } 70%, 100% { transform: scale(2.3); opacity: 0; } }
-.story.oda .pin.on .pin-dot { transform: scale(1.25); box-shadow: 0 0 0 2px #f4f1eb, 0 1px 4px rgb(0 0 0 / 0.4); }
-.oda .pin-label {
+.story.oda .pin.on .pin-dot,
+.story.oda .pin:focus-visible .pin-dot,
+.story.oda .pin.dokun-acik .pin-dot { transform: scale(1.25); box-shadow: 0 0 0 2px #f4f1eb, 0 1px 4px rgb(0 0 0 / 0.4); }
+.story.oda .pin-label {
+  left: calc(50% + 14px);
+  right: auto;
+  top: 50%;
+  max-width: calc(100vw - 44px);
   border-left: 3px solid var(--c);
-  background: rgb(17 18 21 / 0.88);
+  background: rgb(17 18 21 / 0.9);
   color: #f3eee5;
   padding: 5px 10px;
   backdrop-filter: blur(4px);
-  pointer-events: auto;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-6px, -50%);
+  transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 150ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms ease;
 }
-.oda .pin.left .pin-label { border-left: 0; border-right: 3px solid var(--c); }
-.oda .pin.on .pin-label { background: #111214; }
+.story.oda .pin.left .pin-label {
+  left: auto;
+  right: calc(50% + 14px);
+  border-left: 0;
+  border-right: 3px solid var(--c);
+  transform: translate(6px, -50%);
+}
+.story.oda .pin.on .pin-label,
+.story.oda .pin:focus-visible .pin-label,
+.story.oda .pin.dokun-acik .pin-label {
+  opacity: 1;
+  transform: translate(0, -50%);
+  background: #111214;
+}
+@media (hover: hover) and (pointer: fine) {
+  .story.oda .pin:hover .pin-label { opacity: 1; transform: translate(0, -50%); background: #111214; }
+  .story.oda .pin:hover .pin-dot { transform: scale(1.25); box-shadow: 0 0 0 2px #f4f1eb, 0 1px 4px rgb(0 0 0 / 0.4); }
+}
 @media (prefers-reduced-motion: reduce) {
   .story.oda .pin-dot::before { animation: none; }
+  .story.oda .pin-label,
+  .story.oda .pin-dot { transition: none; }
 }
 
 /* Açılış perdesi koyu (sahne kurulurken beyaz parlamasın); ortada yazı ve ilerleme çubuğu (oda/index.html --ilerleme) */
