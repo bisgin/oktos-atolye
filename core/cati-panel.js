@@ -95,17 +95,32 @@ export function catiPanel(root, { lang = 'tr', reduce = false, ekran = () => nul
     if (id === 'hakkimda') return `<div class="cati-yazi">${HAKKIMDA[lang === 'en' ? 'en' : 'tr'].map((p) => `<p>${esc(p)}</p>`).join('')}</div>`;
     return '';
   }
+  function govdeAl(card) {
+    let govde = card.querySelector('.sc-govde');
+    if (!govde) {
+      govde = document.createElement('div');
+      govde.className = 'sc-govde';
+      card.querySelector('.sc-title')?.after(govde);
+      for (const s of ['.sc-desc', '.sc-tpl', '.sc-urun']) {
+        const el = card.querySelector(s);
+        if (el) govde.append(el);
+      }
+    }
+    return govde;
+  }
   function onCard(h, card) {
     const kartta = card.contains(document.activeElement);
+    const govde = govdeAl(card);
     ek?.remove();
     ek = null;
+    govde.scrollTop = 0;
     if (!h) {
       kutuKapat(); // kart kapanırken ışık kutusu açık kalmasın
       // Odak kartın içindeydiyse boşa düşmesin: o bölgenin şerit çipine, yoksa liste düğmesine
       if (kartta && sonId) {
         const ad = L(CATI_STORY.hotspots[sonId]);
         const cip = [...root.querySelectorAll('.story-strip .chip')].find((c) => c.offsetParent && c.querySelector('.chip-name')?.textContent === ad);
-        odakla(cip) || odakla(document.getElementById('liste-ac'));
+        odakla(cip) || odakla(document.getElementById('liste-ac')) || odakla(root.querySelector('.story-strip .chip'));
       }
       sonId = null;
       return;
@@ -120,7 +135,7 @@ export function catiPanel(root, { lang = 'tr', reduce = false, ekran = () => nul
     ek = document.createElement('div');
     ek.className = 'cati-ek';
     ek.innerHTML = html;
-    card.querySelector('.sc-actions')?.before(ek);
+    govde.append(ek);
     ek.addEventListener('click', (e) => {
       const b = e.target.closest('.cati-k[data-src]');
       if (b) kutuAc(b.dataset.src, b.dataset.baslik, b.dataset.yazi);
@@ -134,6 +149,8 @@ export function catiPanel(root, { lang = 'tr', reduce = false, ekran = () => nul
     const eser = e.detail?.eser;
     ek.innerHTML = eser ? bustIcerik(eser) : icerik('kitaplik');
     ek.classList.toggle('cati-ek-bust', !!eser);
+    const govde = ek.closest('.sc-govde');
+    if (govde) govde.scrollTop = 0;
   });
   // TV adımı değişince (tıklama, kart) listedeki etkin adım güncellenir
   let bagli = false;

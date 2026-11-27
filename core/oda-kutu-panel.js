@@ -13,8 +13,11 @@ export function kutuPaneli(root, { t, lang = 'tr', onOnceki, onSonraki, onGeri }
   panel.hidden = true;
   panel.setAttribute('aria-label', t('oda.kutu.panel'));
   panel.innerHTML = `<p class="ok-ust"><span class="ok-taslak"></span><span class="ok-sayac" aria-live="polite"></span></p>
-    <h2 class="ok-ad"></h2><h3 class="ok-baslik"></h3><p class="ok-metin"></p>
-    <figure class="ok-gorsel"><img alt="" hidden><figcaption></figcaption></figure>
+    <h2 class="ok-ad"></h2>
+    <div class="ok-govde">
+      <h3 class="ok-baslik"></h3><p class="ok-metin"></p>
+      <figure class="ok-gorsel"><img alt="" hidden><figcaption></figcaption></figure>
+    </div>
     <div class="ok-alt"><button type="button" class="ok-geri"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg><span></span></button><span class="ok-ipucu"></span></div>`;
   const okSol = document.createElement('button'), okSag = document.createElement('button');
   okSol.type = okSag.type = 'button';
@@ -46,6 +49,8 @@ export function kutuPaneli(root, { t, lang = 'tr', onOnceki, onSonraki, onGeri }
     $('.ok-baslik').textContent = L(SAYFA_BASLIK[s.tur]);
     $('.ok-metin').textContent = L(s.metin);
     panel.dataset.sayfa = String(sayfa + 1);
+    const g = $('.ok-govde');
+    if (g) g.scrollTop = 0;
     // Görsel: yalnız 2. ve 3. sayfada (katkı, üretim) ya da verilmişse; yoksa yer tutucu
     const gorselVar = s.gorsel || s.tur === 'katki' || s.tur === 'uretim';
     $('.ok-gorsel').hidden = !gorselVar;

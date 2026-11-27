@@ -225,18 +225,18 @@ export const ODA_STORY = {
   name: { tr: 'Atölye odası', en: 'Workshop room' },
   title: { tr: 'Atölyem, bir mühendisin kendine kurduğu kale.', en: 'My workshop, the castle an engineer built for himself.' }, // görünmez başlık
   lede: {
-    tr: 'Biggie gezdiriyor. Bir yere tıkla, oraya gitsin.',
-    en: 'Biggie shows you around. Click a spot and he heads there.',
+    tr: 'Biggie herhangi bir üretici gibi kendi işinde, gücünde. Sahnede gezin, inşa ettiğim atölyeme dijital olarak göz at.',
+    en: 'Biggie is busy at his craft, like any maker. Look around the scene and explore the workshop I built, in digital form.',
   },
   // v8 (2026-11-04, kullanıcı kararı): oda yalnız portfolyo; altı durak. Ürünler Ürünler sekmesinde (işaretçi, kart, tur
   // yok). Metin core/cati-veri.js'teki portfolyo sesiyle (birinci tekil)
   hotspots: {
     armut: zone('Hakkımda', 'About me', 'Biggie armuda gömülüp gözlerini kapattı. Ben de bu arada kendimi anlatayım.',
       'Biggie has sunk into the bean bag and closed his eyes. Meanwhile, let me introduce myself.', ['Hakkımda', 'About me']),
-    kitaplik: zone('Kitaplık', 'Bookcase', 'Şimdiye kadarki tasarım çalışmalarım: Modern Balbal serisinin büstleri, vazolar, oyun kutuları. Raftaki bir büste tıkla, Biggie eline alıp göstersin.',
-      'My design work so far: busts from the Modern Balbal series, vases, game boxes. Click a bust on the shelf and Biggie will pick it up to show you.', ['Kitaplık', 'Bookcase']),
-    masa: zone('Masa', 'Desk', "Biggie bilgisayarın başında çalışıyor. Ekranda sırayla iki kayıt: Blender'da dönen bir model ve onun yontuluşu.",
-      'Biggie is at work on the computer. Two clips take turns on screen: a model turning in Blender, and the sculpting that made it.', ['Masa', 'Desk']),
+    kitaplik: zone('Kitaplık', 'Bookcase', 'Şimdiye kadarki tasarım çalışmalarım: Modern Balbal serisinin büstleri, vazolar, oyun kutuları. Yaptığım çalışmaları yakından incelemek için tıkla.',
+      'My design work so far: busts from the Modern Balbal series, vases, game boxes. Tap any piece to take a closer look.', ['Kitaplık', 'Bookcase']),
+    masa: zone('Masa', 'Desk', "Burası tasarımların tamamının çıktığı masa. Ekranda sırayla iki kayıt: Blender'da dönen bir model ve onun yontuluşu.",
+      'This is the desk where all my designs come from. Two clips take turns on screen: a model turning in Blender, and the sculpting that made it.', ['Masa', 'Desk']),
     buzdolabi: zone('Buzdolabı', 'Fridge', 'Biggie acıkınca buraya gelir. Elma bitene dek.', 'Biggie comes here when he gets hungry. Until the apples run out.', ['Buzdolabı', 'Fridge']),
     ekran: zone('Süreç', 'Process', 'Dijital modelden döküme sekiz adım. Ekrana tıkla: sıradaki adım.', 'Eight steps from digital model to cast. Click the screen for the next step.', ['Süreç', 'Process']),
     oyunlar: zone('Kutu oyunları', 'Board games', 'Kutu oyunlarım bu rafta, kapakları kapalı. Bir kutuya tıkla, Biggie rafın üstüne koysun.', 'My board games live on this shelf, lids closed. Click a box and Biggie will set it on top.', ['Kutu oyunları', 'Board games']),

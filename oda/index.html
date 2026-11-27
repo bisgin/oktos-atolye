@@ -16,14 +16,6 @@
 <link rel="stylesheet" href="../core/oda.css">
 <!-- Portfolyo durakları (kitaplık, ekran, hakkımda) kartın ek içeriğini çatı katının paneliyle verir (core/cati-panel.js) -->
 <link rel="stylesheet" href="../core/cati.css">
-<style>
-  .oda .story-card:has(.cati-ek) { max-height: min(78svh, 680px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(241, 237, 230, 0.35) transparent; }
-  .oda .cati-ek { color: var(--sc-ink, #f1ede6); }
-  .oda[data-panel="side"] .story-card:has(.cati-ek) { max-height: calc(100% - max(72px, 50% - 210px) - 96px); }
-  .oda[data-panel="bottom"] .story-card:has(.cati-ek) { max-height: 52svh; overscroll-behavior: auto; }
-  .oda[data-panel="bottom"] .cati-izgara { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
-  .oda .chip-act { display: none; } /* portfolyo çipinde "Yakında" yok (ürün düğmesi yok, içerik kartta) */
-</style>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
@@ -44,7 +36,7 @@
     <a href="../urunler/" data-i18n="nav.urunler">Ürünler</a>
     <a href="./" aria-current="page" data-i18n="nav.portfolyo">Portfolyo</a>
   </nav>
-  <div class="lang" role="group" aria-label="Dil / Language"><button type="button" data-lang="tr">TR</button><button type="button" data-lang="en">EN</button></div>
+  <div class="lang" role="group" aria-label="Dil / Language"><button type="button" data-lang="tr" aria-pressed="true">TR</button><button type="button" data-lang="en" aria-pressed="false">EN</button></div>
 </header>
 
 <section class="story oda" id="story" aria-labelledby="story-title">
@@ -62,6 +54,7 @@
     </div>
   </div>
   <nav class="story-strip"></nav>
+  <button type="button" id="liste-ac" class="cati-liste-ac"></button>
   <div class="story-veil"><div class="oda-yukle" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div></div>
   <!-- Biggie'li sunum (core/oda-sunum.js): açılış yazıları, "kobe" balonu, kitaplıktaki büstlerin noktaları (v8) -->
   <div class="oda-acilis" hidden><p class="oa-ad"><span class="oa-isim"></span><span class="oa-unvan"></span></p><p class="oa-cumle"></p></div>
@@ -77,6 +70,7 @@
   import { mountStory } from '../core/story.js';
   import { ODA_STORY, PORTFOLYO_DURAK } from '../core/story-data.js';
   import { catiPanel } from '../core/cati-panel.js';
+  import { SAYFA } from '../core/cati-veri.js';
   import * as odaScene from '../core/oda-sahne.js';
   import { odaPanel } from '../core/oda-panel.js';
   import { t, getLang, setLang } from '../core/i18n.js';
@@ -97,10 +91,21 @@
     (await import('gsap')).gsap.ticker.lagSmoothing(0);
   }
   const lang = getLang();
+  document.documentElement.lang = lang;
   document.title = `${ODA_STORY.name[lang] || ODA_STORY.name.tr} · ${t('app.name')}`;
+  const dilDugmeGuncelle = (l) => document.querySelectorAll('.lang button').forEach((b) => {
+    const on = b.dataset.lang === l;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  dilDugmeGuncelle(lang);
   document.querySelectorAll('.lang button').forEach((b) => {
-    b.classList.toggle('on', b.dataset.lang === lang);
-    b.addEventListener('click', () => { setLang(b.dataset.lang); location.reload(); });
+    b.addEventListener('click', () => {
+      if (b.dataset.lang === getLang()) return;
+      setLang(b.dataset.lang);
+      dilDugmeGuncelle(b.dataset.lang);
+      location.reload();
+    });
   });
   const root = document.getElementById('story');
   // Açılış: koyu perdede yazı ve ilerleme çubuğu. Çubuğun %60'ı dosya yükleme (three.js yükleme yöneticisi: GLB, doku),
@@ -137,6 +142,11 @@
   // Durakların kart içeriği (core/cati-panel.js oda kipi): armutta hakkımda yazısı, kitaplıkta raflardan işler (ışık kutusu)
   // ve eldeki büstün bilgisi, ekranda süreç adımları (seçilen adım TV'de oynar). v8: araçlar ve dioramalar odada yok
   const portPanel = catiPanel(root, { lang, reduce, oda: true, ekran: () => story?.api?.portfolyo?.ekran ?? null });
+  const listeBtn = document.getElementById('liste-ac');
+  if (listeBtn) {
+    listeBtn.textContent = SAYFA.liste[lang] || SAYFA.liste.tr;
+    listeBtn.addEventListener('click', () => portPanel.listeAc());
+  }
   const kartAc = (h, c) => { panel.onCard(h, c); portPanel.onCard(h, c); };
   // Denetleyici kendi değişkeninde: kurulmadan önce window.story, id="story" bölümünün kendisidir
   // v8 (2026-11-04, kullanıcı kararı): oda yalnız portfolyo; altı durak (PORTFOLYO_DURAK), kaydırmalı tur, alttaki
