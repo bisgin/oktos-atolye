@@ -3,6 +3,7 @@
 // odanın içinden, −y tarafından bakar. Mobilyanın ölçü ve yeri core/oda-olcu.js'te (Blender pişirmesiyle ortak).
 import { OLCU, ON_DUVAR } from './oda-olcu.js';
 import { YUVALAR } from './urun-veri.js';
+import { KAMERALAR } from './oda-kameralar.js';
 const { PEDESTAL, FRIDGE, MONITOR } = OLCU;
 
 // Ürün yuvaları (2026-11-01, docs/sayfa-haritasi.md "Oda durakları: karar"): orta kat yalnız satılan ürünleri gösterir,
@@ -140,6 +141,9 @@ export const FOCUS = {
   // Masa (Faz 2): uzatılmış 1810 mm masa, iki kavisli + bir eğik monitör, 900x400 mousepad, siyah klavye ve mat lila fare
   masa: { pos: [0, -450, 1580], target: [-1140, 1460, 960], w: 2100, sabit: true, dikey: { pos: [250, -1050, 1540], target: [-1150, 1440, 880] } },
 };
+
+// Elle çizilen yatay kadrajlar (core/oda-kameralar.js) yerleşik kadrajın yerine geçer; tam: motor hiçbir şey eklemez
+for (const [id, k] of Object.entries(KAMERALAR)) if (k.yatay && FOCUS[id]) FOCUS[id] = { ...FOCUS[id], pos: k.yatay.pos, target: k.yatay.target, sabit: true, tam: true };
 
 // ---- Biggie'li sunumun durakları (senaryo: C:\Oktos\calisma\oktos-dijital-site\senaryo\biggie-sunum.md, "Durak
 // sözleşmesi"; sunum core/oda-sunum.js'te, bu dosya yalnız veri) ----

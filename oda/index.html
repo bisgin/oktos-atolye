@@ -184,6 +184,8 @@
     onCard: kartAc,
   });
   panel.attach(story);
+  // ?kamera=1: kamera çizim arayüzü (core/oda-kamera-editor.js); giriş bitince devralır
+  if (params.has('kamera')) { const ac = () => import('../core/oda-kamera-editor.js').then((m) => { window.kamEd = m.kameraEditor(story); }); setTimeout(ac, 1500); }
   // Giriş başlarken (perde kalkarken) bağlanır ve gelir; geç yüklendiyse geldiği an
   sunum?.bagla(story, null);
   if (!kar) sunum?.karakter(null);

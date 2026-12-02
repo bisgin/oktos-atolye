@@ -336,6 +336,7 @@ export async function mountStory(root, { toolId, lang = 'tr', mode = pickMode(to
   function focusShot(h) {
     let pos, center;
     const custom = built.focusShots?.[h.id];
+    if (custom?.tam) return { pos: [...custom.pos], target: [...custom.target] }; // elle çizilen kadraj: olduğu gibi
     if (custom) {
       pos = new THREE.Vector3(...custom.pos);
       center = new THREE.Vector3(...custom.target);
